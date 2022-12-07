@@ -31,14 +31,14 @@ pub fn solve(mut reader: impl std::io::BufRead, key_size: usize) -> Result<usize
     let mut end = start;
 
     while end < bytes.len() {
-        while unique.contains(&(bytes[end] as char)) && start <= end {
+        while unique.contains(&bytes[end]) && start <= end {
             // We need to find key_size unique values. We are sitting on a duplicate key. While one
             // of the previous keys is still in the slice, we won't have a solution
-            unique.remove(&(bytes[start] as char));
+            unique.remove(&bytes[start]);
             start += 1;
         }
 
-        unique.insert(bytes[end] as char);
+        unique.insert(bytes[end]);
 
         if end - start == key_size - 1 {
             // By construction, if our slice is key_size long we found the solution
