@@ -1,7 +1,7 @@
 use std::env;
 use std::fmt;
 use std::fs::File;
-use std::io::{BufRead, BufReader, Lines};
+use std::io::BufReader;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -16,54 +16,23 @@ impl fmt::Display for InvalidInput {
 
 impl std::error::Error for InvalidInput {}
 
-pub trait HasSize {
-    fn size(&self) -> u64;
-}
-
-impl fmt::Debug for dyn HasSize {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "HasSize: {}", self.size())
-    }
-}
-
-type SizedContent = Box<dyn HasSize>;
-
 #[derive(Debug, Default)]
-struct ElvishFolder {
-    name: String,
-    contents: Vec<SizedContent>,
-}
-
-impl HasSize for ElvishFolder {
-    fn size(&self) -> u64 {
-        self.contents.iter().map(|content| content.size()).sum()
-    }
+pub struct ElvishFolder {
+    size: u64,
 }
 
 impl ElvishFolder {
-    fn new(name: &str) -> Self {
-        let temp = Self {
-            name: name.to_owned(),
-            contents: Default::default(),
-        };
-        dbg!(&temp);
-        temp
-    }
-
-    fn find_dirs_larger_than(&self, size: u64) -> Vec<SizedContent> {
-        Default::default()
-    }
-
-    fn add(&mut self, content: impl HasSize + 'static) {
-        self.contents.push(Box::new(content));
+    fn add_size(&mut self, size: u64) {
+        self.size += size;
     }
 }
 
-fn parse(lines: &mut Lines<impl BufRead>) -> Result<Vec<ElvishFolder>> {
+pub fn parse(reader: impl std::io::BufRead) -> Result<Vec<ElvishFolder>> {
     let mut stack: Vec<ElvishFolder> = Default::default();
+    let mut folders: Vec<ElvishFolder> = Default::default();
 
     // TODO: rewrite with object methods?
-    for line in lines {
+    for line in reader.lines() {
         let line = line?;
         let mut splits = line.split(' ');
         match splits.next() {
@@ -75,17 +44,18 @@ fn parse(lines: &mut Lines<impl BufRead>) -> Result<Vec<ElvishFolder>> {
                     Some("cd") => match splits.next() {
                         Some("..") => {
                             // Go back
-                            let folder_to_add = stack.pop().ok_or(InvalidInput)?;
-                            // Add folder_to_add to the last folder on the stack
+                            let child_folder = stack.pop().ok_or(InvalidInput)?;
+                            // Add child_folder to the last folder on the stack
                             stack
                                 .last_mut()
-                                .map(|folder| folder.add(folder_to_add))
+                                .map(|folder| folder.add_size(child_folder.size))
                                 .ok_or(InvalidInput)?;
+                            folders.push(child_folder)
                         }
 
-                        Some(name) => {
+                        Some(_) => {
                             // Enter new directory
-                            stack.push(ElvishFolder::new(name));
+                            stack.push(Default::default());
                         }
 
                         // TODO: error reason
@@ -100,66 +70,60 @@ fn parse(lines: &mut Lines<impl BufRead>) -> Result<Vec<ElvishFolder>> {
 
             Some(size) => {
                 let size = size.parse::<u64>()?;
-                splits
-                    .next()
-                    .and_then(|name| {
-                        stack
-                            .last_mut()
-                            .map(|folder| folder.add(ElvishFile::new(name, size)))
-                    })
-                    .ok_or(InvalidInput)?
+                stack
+                    .last_mut()
+                    .map(|folder| folder.add_size(size))
+                    .ok_or(InvalidInput)?;
             }
 
             _ => return Err(InvalidInput.into()),
         }
     }
 
-    dbg!(&stack);
-    Ok(stack)
-}
-
-#[derive(Debug)]
-struct ElvishFile {
-    name: String,
-    size: u64,
-}
-
-impl HasSize for ElvishFile {
-    fn size(&self) -> u64 {
-        self.size
+    // It's not guaranteed we cd back to the root, so we collapse the stack into the root
+    while let Some(child_folder) = stack.pop() {
+        if let Some(folder) = stack.last_mut() {
+            folder.add_size(child_folder.size);
+        }
+        folders.push(child_folder);
     }
+
+    Ok(folders)
 }
 
-impl ElvishFile {
-    fn new(name: &str, size: u64) -> Self {
-        let temp = Self {
-            name: name.to_owned(),
-            size,
-        };
-        dbg!(&temp);
-        temp
+pub fn solve(reader: impl std::io::BufRead) -> Result<u64> {
+    const SYSTEM_SIZE: u64 = 70000000;
+    const UPDATE_SIZE: u64 = 30000000;
+    let folders = parse(reader)?;
+
+    let used_size: u64 = folders.last().ok_or(InvalidInput)?.size;
+    let free_size = SYSTEM_SIZE.checked_sub(used_size).ok_or(InvalidInput)?;
+    let min_delete_size = UPDATE_SIZE.checked_sub(free_size);
+
+    if min_delete_size.is_none() {
+        return Ok(0u64);
     }
-}
 
-pub fn solve(reader: impl std::io::BufRead, size: u64) -> Result<u64> {
-    Ok(parse(&mut reader.lines())?
-        .first()
-        .ok_or(InvalidInput)?
-        .find_dirs_larger_than(size)
+    let min_delete_size = min_delete_size.unwrap();
+
+    folders
         .iter()
-        .map(|sized| sized.size())
-        .sum())
+        .filter_map(|folder| {
+            if folder.size >= min_delete_size {
+                return Some(folder.size);
+            }
+            None
+        })
+        .min()
+        .ok_or(InvalidInput.into())
 }
 
 fn main() -> Result<()> {
     println!(
         "{}",
-        solve(
-            BufReader::new(File::open(
-                env::args().nth(1).expect("usage: <bin> <filename>")
-            )?),
-            10000
-        )?
+        solve(BufReader::new(File::open(
+            env::args().nth(1).expect("usage: <bin> <filename>")
+        )?),)?
     );
     Ok(())
 }
