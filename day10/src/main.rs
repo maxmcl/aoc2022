@@ -20,20 +20,17 @@ impl std::error::Error for InvalidInput {}
 
 #[derive(Debug, Default)]
 struct Command {
-    cycles: u64,
+    cycle: usize,
     value: i64,
 }
 
 impl Command {
     fn noop() -> Self {
-        Self {
-            cycles: 1,
-            value: 0,
-        }
+        Self { cycle: 1, value: 0 }
     }
 
     fn addx(value: i64) -> Self {
-        Self { cycles: 2, value }
+        Self { cycle: 2, value }
     }
 }
 
@@ -41,14 +38,14 @@ impl Iterator for Command {
     type Item = Option<i64>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        match self.cycles {
+        match self.cycle {
             0 => None,
             1 => {
-                self.cycles -= 1;
+                self.cycle -= 1;
                 Some(Some(self.value))
             }
             _ => {
-                self.cycles -= 1;
+                self.cycle -= 1;
                 Some(None)
             }
         }
@@ -59,6 +56,7 @@ impl FromStr for Command {
     type Err = BoxedError;
 
     fn from_str(line: &str) -> Result<Self> {
+        dbg!(&line);
         let mut splits = line.split(' ');
         match splits.next() {
             Some("noop") => Ok(Command::noop()),
@@ -74,58 +72,68 @@ impl FromStr for Command {
 #[derive(Debug)]
 struct Cpu {
     register: i64,
-    cycles: u64,
+    cycle: usize,
 }
+
+const WIDTH: usize = 40;
+const HEIGHT: usize = 6;
+const SCREEN_SIZE: usize = WIDTH * HEIGHT;
 
 impl Cpu {
     fn new() -> Self {
         Self {
             register: 1,
-            cycles: 1,
+            cycle: 1,
         }
     }
-    fn update_value(&mut self, value: i64) {
+    fn update_register(&mut self, value: i64) {
         self.register += value
     }
 
-    fn get_signal_strength(&self) -> i64 {
-        self.register * self.cycles as i64
+    fn increment_cycle(&mut self) {
+        self.cycle += 1;
     }
 
-    fn increment_cycles(&mut self) {
-        self.cycles += 1;
+    fn should_draw(&self) -> bool {
+        (self.register - 1..self.register + 2).contains(&(((self.cycle - 1) % WIDTH) as i64))
     }
 }
 
-fn solve(reader: impl std::io::BufRead) -> Result<i64> {
+fn solve(reader: impl std::io::BufRead) -> Result<()> {
     let mut cpu = Cpu::new();
-    let mut signals: Vec<i64> = Default::default();
+    let mut screen = [" "; SCREEN_SIZE];
 
     for line in reader.lines() {
         let command = Command::from_str(&line?)?;
         let value = command.value;
         for _ in command {
-            signals.push(cpu.get_signal_strength());
-            cpu.increment_cycles();
+            println!("{:?}", cpu);
+            if cpu.should_draw() {
+                println!("Draw: {:?}", cpu);
+                screen[cpu.cycle] = "#";
+            }
+            cpu.increment_cycle();
         }
-        cpu.update_value(value);
+        cpu.update_register(value);
+        println!("After update: {:?}", cpu);
     }
-    signals.push(cpu.get_signal_strength());
+    if cpu.should_draw() {
+        dbg!(&cpu.register);
+        screen[cpu.cycle] = "#";
+    }
 
-    Ok(signals[20 - 1]
-        + signals[60 - 1]
-        + signals[100 - 1]
-        + signals[140 - 1]
-        + signals[180 - 1]
-        + signals[220 - 1])
+    for (index, value) in screen.into_iter().enumerate() {
+        print!("{}", value);
+        if index % WIDTH == 0 {
+            println!();
+        }
+    }
+
+    Ok(())
 }
 
 fn main() -> Result<()> {
-    println!(
-        "{}",
-        solve(BufReader::new(File::open(
-            env::args().nth(1).expect("usage: <bin> <filename>")
-        )?),)?
-    );
-    Ok(())
+    solve(BufReader::new(File::open(
+        env::args().nth(1).expect("usage: <bin> <filename>"),
+    )?))
 }
