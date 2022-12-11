@@ -16,19 +16,18 @@ impl fmt::Display for InvalidInput {
 
 impl std::error::Error for InvalidInput {}
 
-/*
+#[derive(Clone)]
 enum Direction {
     Up,
     Down,
     Left,
     Right,
 }
-*/
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct Tree {
     height: u8,
-    is_visible: bool, // whether the tree can be seen from at least one side
+    scores: [Option<usize>; 4],
 }
 
 impl Tree {
@@ -36,10 +35,35 @@ impl Tree {
         self.height > tree.height
     }
 
+    fn get_total_score(&self) -> usize {
+        self.scores
+            .iter()
+            .map(|value| match value {
+                Some(value) => *value,
+                None => 0,
+            })
+            .product()
+    }
+
+    fn increment_score(&mut self, direction: Direction) {
+        let set_score = |value: &mut Option<usize>| {
+            *value = match value.take() {
+                Some(value) => Some(value + 1),
+                None => Some(1),
+            }
+        };
+        match direction {
+            Direction::Up => set_score(&mut self.scores[0]),
+            Direction::Down => set_score(&mut self.scores[1]),
+            Direction::Left => set_score(&mut self.scores[2]),
+            Direction::Right => set_score(&mut self.scores[3]),
+        };
+    }
+
     fn new(height: u8) -> Self {
         Self {
             height,
-            is_visible: false,
+            scores: Default::default(),
         }
     }
 
@@ -50,10 +74,7 @@ impl Tree {
         const MIN: u8 = b'0';
         let value = value as u8;
         if (MIN..MAX).contains(&value) {
-            return Some(Ok(Self {
-                height: value - MIN,
-                is_visible: false,
-            }));
+            return Some(Ok(Self::new(value - MIN)));
         } else if value == b'\n' {
             // We ignore new lines
             return None;
@@ -64,7 +85,7 @@ impl Tree {
 }
 
 #[derive(Debug, Default)]
-struct Forest {
+pub struct Forest {
     grid: Vec<Tree>,
     size: usize, // the size of the grid's sides
 }
@@ -102,30 +123,61 @@ impl Forest {
         self.grid.get_mut(row * self.size + col)
     }
 
-    fn count_visible_trees(&self) -> usize {
-        self.grid.iter().filter(|tree| tree.is_visible).count()
+    fn get(&self, row: usize, col: usize) -> Option<&Tree> {
+        self.grid.get(row * self.size + col)
+    }
+}
+
+pub fn get_score(forest: &mut Forest, row: usize, col: usize) -> usize {
+    let tree = forest.get(row, col).cloned();
+    if tree.is_none() {
+        return 0;
     }
 
-    fn update_visibility(&mut self, max: &mut Option<Tree>, row: usize, col: usize) -> Result<()> {
-        self.get_mut(row, col)
-            .map(|tree| {
-                match max {
-                    Some(max) => {
-                        if tree.is_taller(max) {
-                            // the tree is visible
-                            tree.is_visible = true;
-                            // this tree is the new max
-                            max.height = tree.height;
-                        }
-                    }
-                    None => {
-                        tree.is_visible = true;
-                        *max = Some(Tree::new(tree.height));
-                    }
-                }
-            })
-            .ok_or(InvalidInput.into())
+    let mut tree = tree.unwrap();
+
+    let mut update_score = |row: usize, col: usize, direction: Direction| {
+        if let Some(neighbor) = forest.get(row, col) {
+            tree.increment_score(direction);
+            if !tree.is_taller(neighbor) {
+                return false;
+            }
+            // Could use the neighbor's score in that direction to skip some trees
+        }
+        true
+    };
+
+    // Left score
+    for neighbor_col in (0..col).rev() {
+        if !update_score(row, neighbor_col, Direction::Left) {
+            break;
+        }
     }
+
+    // Right score
+    for neighbor_col in col + 1..forest.size {
+        if !update_score(row, neighbor_col, Direction::Right) {
+            break;
+        }
+    }
+
+    // Up score
+    for neighbor_row in (0..row).rev() {
+        if !update_score(neighbor_row, col, Direction::Up) {
+            break;
+        }
+    }
+
+    // Down score
+    for neighbor_row in row + 1..forest.size {
+        if !update_score(neighbor_row, col, Direction::Down) {
+            break;
+        }
+    }
+
+    let curr_tree = forest.get_mut(row, col).unwrap();
+    *curr_tree = tree;
+    curr_tree.get_total_score()
 }
 
 pub fn solve(mut reader: impl std::io::BufRead) -> Result<usize> {
@@ -134,53 +186,17 @@ pub fn solve(mut reader: impl std::io::BufRead) -> Result<usize> {
 
     let mut forest = Forest::from(input)?;
 
-    /*
-    const DIRECTIONS: [Direction; 4] = [
-        Direction::Up,
-        Direction::Down,
-        Direction::Left,
-        Direction::Right,
-    ];
-    */
-
-    // TODO: use iterators on the direction + position in the side
-
     let range = 0..forest.size;
-    let rev_range = range.clone().rev();
-
-    for row in range.clone() {
-        {
-            let mut max = None;
-            for col in range.clone() {
-                forest.update_visibility(&mut max, row, col)?;
-            }
-        }
-
-        {
-            let mut max = None;
-            for col in rev_range.clone() {
-                forest.update_visibility(&mut max, row, col)?;
-            }
-        }
-    }
-
-    for col in range.clone() {
-        {
-            let mut max = None;
-            for row in range.clone() {
-                forest.update_visibility(&mut max, row, col)?;
-            }
-        }
-
-        {
-            let mut max = None;
-            for row in rev_range.clone() {
-                forest.update_visibility(&mut max, row, col)?;
-            }
-        }
-    }
-
-    Ok(forest.count_visible_trees())
+    range
+        .clone()
+        .filter_map(|row| {
+            range
+                .clone()
+                .map(|col| get_score(&mut forest, row, col))
+                .max()
+        })
+        .max()
+        .ok_or(InvalidInput.into())
 }
 
 fn main() -> Result<()> {
