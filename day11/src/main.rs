@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::env;
 use std::fmt;
 use std::fs::File;
@@ -17,9 +19,9 @@ impl fmt::Display for InvalidInput {
 
 impl std::error::Error for InvalidInput {}
 
-type Id = u64;
+type Id = usize;
 type WorryLevel = u64;
-type Items = Vec<WorryLevel>;
+type Items = VecDeque<WorryLevel>;
 type Operation = Box<dyn Fn(WorryLevel) -> WorryLevel>;
 type Test = Box<dyn Fn(WorryLevel) -> bool>;
 type PassTo = Box<dyn Fn(bool) -> Id>;
@@ -81,19 +83,14 @@ impl Monkey {
         match (params.next(), params.next()) {
             (Some("+"), Some(value)) => {
                 let value = as_u64(value)?;
-                println!("operation + value = {}", value);
                 Ok(Box::new(move |level: WorryLevel| level + value))
             }
 
             (Some("*"), Some(value)) => match as_u64(value) {
-                Ok(value) => {
-                    println!("operation * value = {}", value);
-                    Ok(Box::new(move |level: WorryLevel| level * value))
-                }
+                Ok(value) => Ok(Box::new(move |level: WorryLevel| level * value)),
 
                 _ => {
                     if value == "old" {
-                        println!("operation old * old");
                         return Ok(Box::new(move |level: WorryLevel| level * level));
                     }
                     Err(InvalidInput.into())
@@ -109,7 +106,6 @@ impl Monkey {
 
         if let Some(line) = line.strip_prefix(START) {
             let value = line.parse::<WorryLevel>()?;
-            println!("test value = {}", value);
             return Ok(Box::new(move |level: WorryLevel| level % value == 0));
         }
 
@@ -126,7 +122,6 @@ impl Monkey {
 
         let true_id = inner(line_true, "true")?;
         let false_id = inner(line_false, "false")?;
-        println!("true id = {}, false id = {}", true_id, false_id);
 
         Ok(Box::new(move |test: bool| match test {
             true => true_id,
@@ -158,20 +153,51 @@ impl Monkey {
             inspection_count: 0,
         }))
     }
+
+    fn inspect_item(&mut self, mut item: WorryLevel) -> ThrownItem {
+        self.inspection_count += 1;
+        item = (self.operation)(item) / 3;
+
+        ThrownItem {
+            item,
+            pass_to_id: (self.pass_to)((self.test)(item)),
+        }
+    }
+
+    fn receive_item(&mut self, item: WorryLevel) {
+        self.items.push_back(item);
+    }
 }
 
-pub fn solve(reader: impl BufRead) -> Result<u64> {
+#[derive(Debug)]
+struct ThrownItem {
+    item: WorryLevel,
+    pass_to_id: Id,
+}
+
+impl Iterator for &mut Monkey {
+    type Item = ThrownItem;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if let Some(item) = self.items.pop_front() {
+            return Some(self.inspect_item(item));
+        }
+        None
+    }
+}
+
+pub fn solve(reader: impl BufRead, n_rounds: u8) -> Result<u64> {
     let mut lines = reader.lines();
-    let mut monkeys: Vec<Monkey> = Default::default();
+    let mut monkeys: Vec<RefCell<Monkey>> = Default::default();
 
     while let Some(monkey) = Monkey::from(&mut lines)? {
-        dbg!(&monkey);
-        monkeys.push(monkey);
+        monkeys.push(RefCell::new(monkey));
         match lines.next() {
             Some(Ok(value)) => {
                 if value.is_empty() {
                     continue;
                 }
+                // TODO
                 panic!("Expected empty line, got {}", value);
             }
             Some(Err(_)) => {
@@ -182,15 +208,40 @@ pub fn solve(reader: impl BufRead) -> Result<u64> {
             }
         }
     }
-    Ok(0)
+
+    // Iterate for a number of rounds
+    for _ in 1..n_rounds + 1 {
+        for monkey in monkeys.iter() {
+            for thrown_item in &mut *monkey.borrow_mut() {
+                monkeys
+                    .get(thrown_item.pass_to_id)
+                    .ok_or(InvalidInput)?
+                    .borrow_mut()
+                    .receive_item(thrown_item.item);
+            }
+        }
+    }
+
+    let mut counts = monkeys
+        .iter()
+        .map(|monkey| monkey.borrow().inspection_count)
+        .collect::<Vec<u64>>();
+    counts.sort();
+    counts
+        .pop()
+        .and_then(|max| counts.pop().map(|max2| max * max2))
+        .ok_or(InvalidInput.into())
 }
 
 fn main() -> Result<()> {
     println!(
         "{}",
-        solve(BufReader::new(File::open(
-            env::args().nth(1).expect("usage: <bin> <filename>")
-        )?),)?
+        solve(
+            BufReader::new(File::open(
+                env::args().nth(1).expect("usage: <bin> <filename>")
+            )?),
+            20
+        )?
     );
     Ok(())
 }
