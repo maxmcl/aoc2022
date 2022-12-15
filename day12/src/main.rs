@@ -154,12 +154,23 @@ impl Grid {
         }
     }
 
-    fn get_start(&self) -> Position {
-        self.get_from_index(self.start)
-    }
-
     fn get_end(&self) -> Position {
         self.get_from_index(self.end)
+    }
+
+    fn get_lowest_positions(&self) -> Vec<Position> {
+        let smallest = self.buffer[self.start];
+        self.buffer
+            .iter()
+            .enumerate()
+            .filter_map(|(index, value)| {
+                if *value == smallest {
+                    return Some(index);
+                }
+                None
+            })
+            .map(|index| self.get_from_index(index))
+            .collect()
     }
 }
 
@@ -209,8 +220,11 @@ enum Direction {
 
 fn solve(reader: impl BufRead) -> Result<u64> {
     let grid = Grid::new(reader)?;
-    let mut to_visit: HashSet<Path> = Default::default();
-    to_visit.insert(Path::new(grid.get_start()));
+    let mut to_visit = grid
+        .get_lowest_positions()
+        .into_iter()
+        .map(Path::new)
+        .collect::<HashSet<Path>>();
     let end = grid.get_end();
     let mut current_best = grid.buffer.len() as u64;
 
