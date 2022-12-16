@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::env;
 use std::fmt;
 use std::fs::File;
@@ -7,13 +8,13 @@ use std::str::FromStr;
 type BoxedError = Box<dyn std::error::Error>;
 type Result<T> = std::result::Result<T, BoxedError>;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 enum Data {
     Integer(u8),
     List(Vec<Data>),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Packet {
     data: Vec<Data>,
 }
@@ -84,42 +85,67 @@ impl FromStr for Packet {
     }
 }
 
-fn is_in_right_order(left: Vec<Data>, right: Vec<Data>) -> Option<bool> {
-    let left_iter = left.into_iter();
-    let mut right_iter = right.into_iter();
-    for left_value in left_iter {
+fn is_in_right_order(left: &[Data], right: &[Data]) -> Ordering {
+    let mut right_iter = right.iter();
+    for left_value in left.iter() {
         match right_iter.next() {
             Some(right_value) => match (left_value, right_value) {
                 (Data::Integer(left_integer), Data::Integer(right_integer)) => {
                     if right_integer == left_integer {
                         continue;
                     }
-                    return Some(left_integer < right_integer);
+                    return match left_integer < right_integer {
+                        true => Ordering::Less,
+                        false => Ordering::Greater,
+                    };
                 }
                 (Data::List(left_list), Data::List(right_list)) => {
                     match is_in_right_order(left_list, right_list) {
-                        None => continue,
+                        Ordering::Equal => continue,
                         value => return value,
                     }
                 }
                 (Data::List(left_list), Data::Integer(right_value)) => {
-                    match is_in_right_order(left_list, vec![Data::Integer(right_value)]) {
-                        None => continue,
+                    match is_in_right_order(left_list, &[Data::Integer(*right_value)]) {
+                        Ordering::Equal => continue,
                         value => return value,
                     }
                 }
                 (Data::Integer(left_value), Data::List(right_list)) => {
-                    match is_in_right_order(vec![Data::Integer(left_value)], right_list) {
-                        None => continue,
+                    match is_in_right_order(&[Data::Integer(*left_value)], right_list) {
+                        Ordering::Equal => continue,
                         value => return value,
                     }
                 }
             },
-            None => return Some(false),
+            None => return Ordering::Greater,
         }
     }
 
-    right_iter.next().map(|_| true)
+    match right_iter.next() {
+        Some(_) => Ordering::Less,
+        _ => Ordering::Equal,
+    }
+}
+
+impl PartialEq for Packet {
+    fn eq(&self, other: &Self) -> bool {
+        is_in_right_order(&self.data, &other.data) == Ordering::Equal
+    }
+}
+
+impl Eq for Packet {}
+
+impl PartialOrd for Packet {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(is_in_right_order(&self.data, &other.data))
+    }
+}
+
+impl Ord for Packet {
+    fn cmp(&self, other: &Self) -> Ordering {
+        is_in_right_order(&self.data, &other.data)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -136,18 +162,40 @@ impl std::error::Error for InvalidInput {}
 pub fn solve(mut reader: impl std::io::BufRead) -> Result<usize> {
     let mut buffer = String::new();
     reader.read_to_string(&mut buffer)?;
-    let mut sum_of_indices = 0;
-    for (index, pair_lines) in buffer.split("\n\n").enumerate() {
-        let mut lines = pair_lines.split('\n');
-        let left = Packet::from_str(lines.next().ok_or(InvalidInput)?)?;
-        let right = Packet::from_str(lines.next().ok_or(InvalidInput)?)?;
 
-        if is_in_right_order(left.data, right.data).unwrap() {
-            sum_of_indices += index + 1;
-        }
+    let mut packets: Vec<Packet> = buffer
+        .split('\n')
+        .filter_map(|line| {
+            if !line.is_empty() {
+                return Packet::from_str(line).ok();
+            }
+            None
+        })
+        .collect();
+
+    let two = Packet {
+        data: vec![Data::Integer(2)],
+    };
+    let six = Packet {
+        data: vec![Data::Integer(6)],
+    };
+
+    packets.push(two.clone());
+    packets.push(six.clone());
+
+    packets.sort();
+
+    let mut product = 1;
+    for value in [two, six] {
+        product *= packets
+            .iter()
+            .enumerate()
+            .find(|(_, packet)| packet == &&value)
+            .map(|(index, _)| index + 1)
+            .unwrap();
     }
 
-    Ok(sum_of_indices)
+    Ok(product)
 }
 
 fn main() -> Result<()> {
