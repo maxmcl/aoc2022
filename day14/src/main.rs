@@ -161,7 +161,6 @@ impl Grid {
             SAND_SOURCE.y,
         ) + 1;
 
-        dbg!(&min_x, &max_x, &min_y, &max_y);
         let mut grid = Self {
             n_rows: max_x - min_x,
             n_cols: max_y - min_y,
@@ -208,6 +207,9 @@ impl Grid {
     }
 
     fn get(&self, x: Pos, y: Pos) -> Option<&Tile> {
+        if x < self.min_x || y < self.min_y {
+            return None;
+        }
         self.data
             .get((x - self.min_x) * self.n_cols + (y - self.min_y))
     }
@@ -215,6 +217,53 @@ impl Grid {
     fn index_mut(&mut self, x: Pos, y: Pos) -> &mut Tile {
         self.data
             .index_mut((x - self.min_x) * self.n_cols + (y - self.min_y))
+    }
+
+    fn sand_fall(&mut self, mut coord: Coord) -> Option<&mut Tile> {
+        loop {
+            match self.get(coord.x + 1, coord.y) {
+                Some(Tile::Free) => {
+                    // We restart the process from this free tile
+                    coord.x += 1
+                }
+                Some(_) => {
+                    // There is a used tile below coord
+                    // Check if there is space to its left, and if not, to its right
+                    let coords = [
+                        Coord {
+                            x: coord.x + 1,
+                            y: coord.y - 1,
+                        },
+                        Coord {
+                            x: coord.x + 1,
+                            y: coord.y + 1,
+                        },
+                    ];
+                    let mut matched = false;
+                    for neighbor_coord in coords {
+                        match self.get(neighbor_coord.x, neighbor_coord.y) {
+                            Some(Tile::Free) => {
+                                // We restart the process from this free tile
+                                coord = neighbor_coord;
+                                matched = true;
+                                break;
+                            }
+                            Some(_) => (),
+                            None => return None,
+                        }
+                    }
+
+                    if matched {
+                        continue;
+                    }
+                    // There are no free tiles below coord, we add sand there.
+                    break;
+                }
+                None => return None,
+            }
+        }
+
+        Some(self.index_mut(coord.x, coord.y))
     }
 }
 
@@ -229,10 +278,18 @@ fn main() -> Result<()> {
         rock_structures.push(RockStructure::from_str(&line?)?);
     }
 
-    let grid = Grid::new(rock_structures);
+    let mut grid = Grid::new(rock_structures);
     println!("{}", grid);
 
-    // TODO: step sand flow.
+    let mut units_of_sand = 0;
+
+    while let Some(tile) = grid.sand_fall(SAND_SOURCE) {
+        *tile = Tile::Sand;
+        units_of_sand += 1;
+        // println!("{}", grid);
+    }
+
+    println!("{}", units_of_sand);
 
     Ok(())
 }
