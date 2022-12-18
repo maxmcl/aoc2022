@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::env;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
@@ -35,18 +34,29 @@ impl FromStr for Coord {
 #[derive(Debug)]
 struct SensorBeaconPair {
     sensor: Coord,
-    beacon: Coord,
     distance: Pos,
+}
+
+#[derive(Debug, Eq, PartialEq, Ord, PartialOrd)]
+struct RowResult {
+    min: Pos,
+    max: Pos,
+}
+
+impl RowResult {
+    fn has_overlap(&self, other: &Self) -> bool {
+        !(self.max < other.min || self.min > other.max)
+    }
+    fn merge(&mut self, other: Self) {
+        self.min = std::cmp::min(self.min, other.min);
+        self.max = std::cmp::max(self.max, other.max);
+    }
 }
 
 impl SensorBeaconPair {
     fn new(sensor: Coord, beacon: Coord) -> Self {
         let distance = sensor.distance(&beacon);
-        Self {
-            sensor,
-            beacon,
-            distance,
-        }
+        Self { sensor, distance }
     }
 
     /** Finds the number of positions on a given row that produce a distance to sensor that is inferior to the distance between this sensor and its closest beacon
@@ -60,22 +70,15 @@ impl SensorBeaconPair {
          <=>
          (distance - distance_y) + sensor.x > z > sensor.x - (distance - distance_y)
     */
-    fn find_no_sensor_on_row(&self, y: Pos) -> Vec<Pos> {
+    fn find_no_sensor_on_row(&self, y: Pos) -> Option<RowResult> {
         let distance = self.distance - (self.sensor.y - y).abs();
-        let range = ((self.sensor.x - distance)..=(self.sensor.x + distance)).collect();
-        range
-    }
-
-    fn find_sensor_and_beacon_on_row(&self, y: Pos) -> Vec<Pos> {
-        let mut out: Vec<Pos> = vec![];
-        let mut push_if_same = |coord: &Coord| {
-            if coord.y == y {
-                out.push(coord.x);
-            }
-        };
-        push_if_same(&self.sensor);
-        push_if_same(&self.beacon);
-        out
+        let clip = |value: Pos| std::cmp::max(std::cmp::min(value, MAX), MIN);
+        let min = clip(self.sensor.x - distance);
+        let max = clip(self.sensor.x + distance);
+        if max >= min {
+            return Some(RowResult { min, max });
+        }
+        None
     }
 }
 
@@ -95,6 +98,9 @@ impl FromStr for SensorBeaconPair {
     }
 }
 
+const MAX: Pos = 4000000;
+const MIN: Pos = 0;
+
 fn main() -> Result<()> {
     let reader = BufReader::new(File::open(
         env::args().nth(1).expect("usage: <bin> <filename>"),
@@ -108,21 +114,29 @@ fn main() -> Result<()> {
         })
         .collect::<Vec<SensorBeaconPair>>();
 
-    const ROW: Pos = 2000000;
+    // Find the row with a single position missing
+    for row in 0..MAX {
+        let mut positions_on_row = pairs
+            .iter()
+            .filter_map(|pair| pair.find_no_sensor_on_row(row))
+            .collect::<Vec<RowResult>>();
 
-    let positions_on_row = pairs
-        .iter()
-        .flat_map(|pair| pair.find_no_sensor_on_row(ROW))
-        .collect::<HashSet<Pos>>();
+        positions_on_row.sort();
 
-    let sensors_or_beacons_on_row = pairs
-        .iter()
-        .flat_map(|pair| pair.find_sensor_and_beacon_on_row(ROW))
-        .collect::<HashSet<Pos>>();
+        let mut iter = positions_on_row.into_iter();
+        let mut merged = iter.next().unwrap();
 
-    let positions_on_row = positions_on_row.difference(&sensors_or_beacons_on_row);
-
-    println!("{}", positions_on_row.count());
+        for other in iter {
+            if merged.has_overlap(&other) {
+                merged.merge(other);
+            } else {
+                // Found the gap
+                let col = merged.max + 1;
+                println!("{}, {} => signal = {}", col, row, col * MAX + row);
+                return Ok(());
+            }
+        }
+    }
 
     Ok(())
 }
