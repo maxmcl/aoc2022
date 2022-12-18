@@ -9,7 +9,7 @@ type BoxedError = Box<dyn std::error::Error>;
 type Result<T> = std::result::Result<T, BoxedError>;
 type Pos = usize;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 struct Coord {
     x: Pos,
     y: Pos,
@@ -125,9 +125,10 @@ impl fmt::Display for Grid {
 }
 
 impl Grid {
-    fn new(rock_structures: Vec<RockStructure>) -> Self {
+    fn new(rock_structures: Vec<RockStructure>, widen_y_by: usize) -> Self {
         // Get the box in which stuff happens
         // Probably a fancy way to do this
+        // The dumb solution to support an "infite" floor is to widen our buffer a large enough amount on both sides
         let min_x = std::cmp::min(
             rock_structures
                 .iter()
@@ -143,7 +144,8 @@ impl Grid {
                 .min()
                 .unwrap(),
             SAND_SOURCE.y,
-        );
+        ) - widen_y_by;
+
         let max_x = std::cmp::max(
             rock_structures
                 .iter()
@@ -151,7 +153,8 @@ impl Grid {
                 .max()
                 .unwrap(),
             SAND_SOURCE.x,
-        ) + 1;
+        ) + 1
+            + 2;
         let max_y = std::cmp::max(
             rock_structures
                 .iter()
@@ -159,17 +162,25 @@ impl Grid {
                 .max()
                 .unwrap(),
             SAND_SOURCE.y,
-        ) + 1;
+        ) + 1
+            + widen_y_by;
 
+        let n_rows = max_x - min_x;
+        let n_cols = max_y - min_y;
         let mut grid = Self {
-            n_rows: max_x - min_x,
-            n_cols: max_y - min_y,
+            n_rows,
+            n_cols,
             min_x,
             min_y,
-            data: vec![Tile::Free; (max_x - min_x) * (max_y - min_y)],
+            data: vec![Tile::Free; n_rows * n_cols],
         };
 
         *grid.index_mut(SAND_SOURCE.x, SAND_SOURCE.y) = Tile::Sand;
+
+        // This represents the "infinite" bottom
+        for n_col in grid.min_y..grid.min_y + grid.n_cols {
+            *grid.index_mut(grid.n_rows - 1, n_col) = Tile::Rock;
+        }
 
         for rock_structure in rock_structures {
             let mut paths = rock_structure.paths.into_iter();
@@ -249,7 +260,9 @@ impl Grid {
                                 break;
                             }
                             Some(_) => (),
-                            None => return None,
+                            None => {
+                                panic!("Went out of bounds at neighbor_coord: {:?}", neighbor_coord)
+                            }
                         }
                     }
 
@@ -259,8 +272,12 @@ impl Grid {
                     // There are no free tiles below coord, we add sand there.
                     break;
                 }
-                None => return None,
+                None => panic!("Went out of bounds at coord: {:?} x + 1", coord),
             }
+        }
+
+        if coord == SAND_SOURCE {
+            return None;
         }
 
         Some(self.index_mut(coord.x, coord.y))
@@ -278,7 +295,7 @@ fn main() -> Result<()> {
         rock_structures.push(RockStructure::from_str(&line?)?);
     }
 
-    let mut grid = Grid::new(rock_structures);
+    let mut grid = Grid::new(rock_structures, 200);
     println!("{}", grid);
 
     let mut units_of_sand = 0;
@@ -286,10 +303,9 @@ fn main() -> Result<()> {
     while let Some(tile) = grid.sand_fall(SAND_SOURCE) {
         *tile = Tile::Sand;
         units_of_sand += 1;
-        // println!("{}", grid);
     }
 
-    println!("{}", units_of_sand);
+    println!("{}", units_of_sand + 1);
 
     Ok(())
 }
