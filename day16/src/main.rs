@@ -10,6 +10,7 @@ type Result<T> = std::result::Result<T, BoxedError>;
 type Name = String;
 type FlowRate = u64;
 type Cost = u8;
+type Time = u8;
 
 #[derive(Debug, Clone)]
 struct Tunnel {
@@ -75,7 +76,7 @@ struct Solution {
     flow_rate: FlowRate,
     score: FlowRate,
     current_valve: Name,
-    action_time: Cost,
+    time: Time,
     activated: HashSet<Name>,
 }
 
@@ -85,7 +86,7 @@ impl Solution {
             current_valve: pair.0,
             flow_rate: 0,
             score: 0,
-            action_time: pair.1,
+            time: pair.1, // we might've moved from the actual start
             activated: Default::default(),
         }
     }
@@ -97,12 +98,69 @@ impl Solution {
     fn activate(&mut self, valve: &Valve) {
         self.activated.insert(valve.name.clone());
         self.flow_rate += valve.flow_rate;
-        self.action_time = 1;
+        // Activating a valve takes 1 min
+        self.time += 1;
+
+        self.update_flow_rate();
+    }
+
+    fn is_done(&self) -> bool {
+        self.time >= MAX_TIME
     }
 
     fn visit(&mut self, tunnel: &Tunnel) {
-        self.action_time = tunnel.cost;
         self.current_valve = tunnel.name.clone();
+        for _ in 0..tunnel.cost {
+            self.time += 1;
+            if !self.update_flow_rate() {
+                break;
+            }
+        }
+    }
+
+    fn update_flow_rate(&mut self) -> bool {
+        if self.is_done() {
+            println!("Done!");
+            return false;
+        }
+        self.score += self.flow_rate;
+        println!(
+            "Time = {}, score = {}, flow rate = {}",
+            self.time, self.score, self.flow_rate
+        );
+        true
+    }
+
+    /** A simple upper bound on the Solution is to assume we can visit all non visited valves in order of decreasing flow rate by moving one
+     */
+    fn bound(&self, sorted_valves: &Vec<Valve>) -> FlowRate {
+        let mut solution = self.clone();
+        for valve in sorted_valves {
+            if !solution.activated.contains(&valve.name) {
+                continue;
+            }
+            // We're visiting the highest flow rate unactivated valve
+            solution.activate(&valve);
+            if solution.is_done() {
+                break;
+            }
+            // We move to the next unactivated highest flow rate valve
+            solution.time += 1;
+            if !solution.update_flow_rate() {
+                break;
+            }
+        }
+
+        // We've "visited" all valves, just wait until the end
+        while solution.update_flow_rate() {
+            solution.time += 1;
+        }
+
+        solution.score
+    }
+
+    fn branch(&mut self) {
+        todo!()
     }
 }
 
@@ -157,7 +215,6 @@ fn prune(mut name_to_valve: NameToValve, first: Name) -> (NameToValve, Vec<Solut
                     entry.insert(cost + lead_to.cost);
                 }
             });
-            dbg!(&start_to_cost);
         }
     }
 
@@ -167,36 +224,14 @@ fn prune(mut name_to_valve: NameToValve, first: Name) -> (NameToValve, Vec<Solut
     )
 }
 
-const MAX_TIME: u8 = 30;
+const MAX_TIME: Time = 30;
 
 /** To get an initial bound that makes sense, we implement a basic strategy where we turn on every valve we reach until we run out of time
  */
 fn get_initial_solution(name_to_valve: &NameToValve, mut solution: Solution) -> FlowRate {
-    let mut time = 1;
-    println!(
-        "Time = {}, score = {}, flow rate = {}",
-        time, solution.score, solution.flow_rate
-    );
-    loop {
-        println!("{} {:?}", solution.current_valve, solution.activated);
-        for _ in 0..solution.action_time {
-            time += 1;
-            solution.score += solution.flow_rate;
-            println!(
-                "Time = {}, score = {}, flow rate = {}",
-                time, solution.score, solution.flow_rate
-            );
-            if time >= MAX_TIME {
-                return solution.score;
-            }
-        }
-
+    while !solution.is_done() {
         let valve = &name_to_valve[&solution.current_valve];
         if solution.current_is_not_activated() {
-            println!(
-                "Activating valve: {} with rate: {}",
-                valve.name, valve.flow_rate
-            );
             // We activate the valve, increasing the solution's flow rate
             solution.activate(valve);
         } else {
@@ -207,13 +242,19 @@ fn get_initial_solution(name_to_valve: &NameToValve, mut solution: Solution) -> 
                 .find(|tunnel| !solution.activated.contains(&tunnel.name))
                 .or(valve.leads_to.first())
                 .unwrap();
-            println!(
-                "Moving to tunnel: {} with cost: {}",
-                tunnel.name, tunnel.cost
-            );
             solution.visit(tunnel);
         }
     }
+    solution.score
+}
+
+fn branch_and_bound(
+    name_to_valve: &NameToValve,
+    sorted_valves: &Vec<&Valve>,
+    mut best_solution: FlowRate,
+    mut solutions: Vec<Solution>,
+) {
+    todo!()
 }
 
 fn main() -> Result<()> {
@@ -239,21 +280,16 @@ fn main() -> Result<()> {
     let solutions: Vec<Solution>;
     (name_to_valve, solutions) = prune(name_to_valve, first_name);
 
-    dbg!(&name_to_valve, &solutions);
-
-    let mut _best_solution: FlowRate =
+    let mut best_solution: FlowRate =
         get_initial_solution(&name_to_valve, solutions.first().unwrap().clone());
+    println!("{}", best_solution);
 
-    /*
-    for time in (0..TIME).rev() {
-        let mut next_solutions = vec![];
+    let mut sorted_valves = name_to_valve.values().collect::<Vec<_>>();
+    sorted_valves.sort_by_key(|valve| std::cmp::Reverse(valve.flow_rate));
 
-        // Explore each solution
-        for solution in solutions {}
+    dbg!(&sorted_valves);
 
-        solutions = next_solutions;
-    }
-    */
+    branch_and_bound(&name_to_valve, &sorted_valves, best_solution, solutions);
 
     Ok(())
 }
