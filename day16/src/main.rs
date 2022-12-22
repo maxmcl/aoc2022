@@ -163,7 +163,7 @@ fn prepare() -> Result<(HashMap<Id, Valve>, VecDeque<Solution>)> {
     ))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone)]
 struct Solution {
     flow_rate: FlowRate,
     time: Time,
