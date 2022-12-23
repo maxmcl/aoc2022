@@ -10,7 +10,7 @@ type Id = usize;
 type FlowRate = u16;
 type BitMask = u64;
 type Time = u8;
-const MAX_TIME: Time = 30;
+const MAX_TIME: Time = 26;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Valve {
@@ -98,12 +98,15 @@ fn prepare() -> Result<(Vec<Valve>, VecDeque<Solution>)> {
     Ok((valves, solutions))
 }
 
+type Player = usize;
+const N_PLAYERS: usize = 2;
+
 #[derive(Debug, Clone)]
 struct Solution {
     flow_rate: FlowRate,
     time: Time,
     score: FlowRate,
-    current_valve: Id,
+    current_valves: [Id; N_PLAYERS],
     // Solution will get cloned a lot, we don't want to store a HashSet as it's heap allocated
     activated_valves: BitMask,
 }
@@ -111,7 +114,7 @@ struct Solution {
 impl Solution {
     fn new(id: Id) -> Self {
         Self {
-            current_valve: id,
+            current_valves: [id; N_PLAYERS],
             time: 1,
             flow_rate: 0,
             score: 0,
@@ -129,18 +132,24 @@ impl Solution {
         let mut next = self.clone();
         next.flow_rate += valve.flow_rate;
         next.activated_valves |= 1 << valve.id;
-        next.time += 1;
 
         next
     }
 
+    fn increment_time(&mut self) {
+        self.time += 1;
+    }
+
     /** Create a Solution from the valves it can visit
      */
-    fn explore<'a>(&'a self, valve: &'a Valve) -> impl Iterator<Item = Self> + 'a {
+    fn explore<'a>(
+        &'a self,
+        valve: &'a Valve,
+        player: &'a Player,
+    ) -> impl Iterator<Item = Self> + 'a {
         valve.tunnels.iter().map(|tunnel| {
             let mut next = self.clone();
-            next.current_valve = *tunnel;
-            next.time += 1;
+            next.current_valves[*player] = *tunnel;
 
             next
         })
@@ -155,22 +164,46 @@ impl Solution {
     }
 }
 
+/** Let a player perform an action from a given solution, in which another player might've already taken an action (in the same minute)
+ */
+fn perform_player_actions<F: FnMut(Solution, &mut VecDeque<Solution>)>(
+    valves: &Vec<Valve>,
+    player: Id,
+    current_valve: Id,
+    solution: Solution,
+    push_if_unseen: &mut F,
+) -> VecDeque<Solution> {
+    let mut solutions = VecDeque::default();
+    let valve = &valves[current_valve];
+
+    if solution.has_not_activated(valve) && valve.flow_rate > 0 {
+        push_if_unseen(solution.activate(valve), &mut solutions);
+    }
+
+    for next in solution.explore(valve, &player) {
+        push_if_unseen(next, &mut solutions);
+    }
+
+    solutions
+}
+
 fn main() -> Result<()> {
     let (valves, mut solutions) = prepare()?;
 
     let mut seen_solutions: HashSet<_> = HashSet::from_iter(solutions.iter().map(|solution| {
         (
-            solution.current_valve,
+            solution.current_valves,
             solution.score,
             solution.activated_valves,
         )
     }));
 
     let mut push_if_unseen = |next: Solution, solutions: &mut VecDeque<Solution>| {
-        if seen_solutions.insert((next.current_valve, next.score, next.activated_valves)) {
+        if seen_solutions.insert((next.current_valves, next.score, next.activated_valves)) {
             solutions.push_back(next);
         }
     };
+
     let mut best_score = 0;
     let mut best_scores = BinaryHeap::default();
     const CACHE_SIZE: usize = 1000;
@@ -197,15 +230,29 @@ fn main() -> Result<()> {
             }
         }
 
-        let valve = &valves[solution.current_valve];
+        // In part 2, we can perform N_PLAYERS moves per minute
+        // A simple solution is to make each player play on the solution produced by the previous player, and only increment the time once we rounded up all solutions coming from all the successive actions
+        let mut previous_player_solutions = VecDeque::default();
+        previous_player_solutions.push_back(solution.clone());
 
-        if solution.has_not_activated(valve) && valve.flow_rate > 0 {
-            push_if_unseen(solution.activate(valve), &mut solutions);
+        for (player, current_valve) in solution.current_valves.iter().enumerate() {
+            for _ in 0..previous_player_solutions.len() {
+                let temp = perform_player_actions(
+                    &valves,
+                    player,
+                    *current_valve,
+                    previous_player_solutions.pop_front().unwrap(),
+                    &mut push_if_unseen,
+                );
+                previous_player_solutions.extend(temp);
+            }
         }
 
-        for next in solution.explore(valve) {
-            push_if_unseen(next, &mut solutions);
-        }
+        previous_player_solutions
+            .iter_mut()
+            .for_each(|solution| solution.increment_time());
+
+        solutions.extend(previous_player_solutions)
     }
 
     println!("Best: {}", best_score);
