@@ -1,5 +1,4 @@
-use std::collections::hash_map::Entry::Vacant;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 use std::env;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
@@ -8,32 +7,16 @@ use std::str::FromStr;
 type BoxedError = Box<dyn std::error::Error>;
 type Result<T> = std::result::Result<T, BoxedError>;
 type Id = usize;
-type FlowRate = u64;
+type FlowRate = u16;
 type BitMask = u64;
-type Cost = u8;
 type Time = u8;
 const MAX_TIME: Time = 30;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Tunnel {
-    id: Id,
-    cost: Cost,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Valve {
     flow_rate: FlowRate,
     id: Id,
-    tunnels: Vec<Tunnel>,
-}
-
-impl Valve {
-    fn pop_if_has_tunnel_to(&mut self, other: &Valve) -> Option<Tunnel> {
-        if let Some(pos) = self.tunnels.iter().position(|tunnel| tunnel.id == other.id) {
-            return Some(self.tunnels.swap_remove(pos));
-        }
-        None
-    }
+    tunnels: Vec<Id>,
 }
 
 struct TempValve {
@@ -71,7 +54,7 @@ impl FromStr for TempValve {
     }
 }
 
-fn prepare() -> Result<(HashMap<Id, Valve>, VecDeque<Solution>)> {
+fn prepare() -> Result<(Vec<Valve>, VecDeque<Solution>)> {
     let reader = BufReader::new(File::open(
         env::args().nth(1).expect("usage: <bin> <filename>"),
     )?);
@@ -87,17 +70,14 @@ fn prepare() -> Result<(HashMap<Id, Valve>, VecDeque<Solution>)> {
         .map(|(ind, temp_valve)| (temp_valve.name.as_str(), ind))
         .collect();
 
-    let mut valves = temp_valves
+    let valves = temp_valves
         .iter()
         .map(|temp_valve| {
             let tunnels = temp_valve
                 .tunnels
                 .iter()
-                .map(|name| Tunnel {
-                    id: name_to_position[name.as_str()],
-                    cost: 1,
-                })
-                .collect::<Vec<Tunnel>>();
+                .map(|name| name_to_position[name.as_str()])
+                .collect::<Vec<_>>();
             Valve {
                 flow_rate: temp_valve.flow_rate,
                 id: name_to_position[temp_valve.name.as_str()],
@@ -106,61 +86,16 @@ fn prepare() -> Result<(HashMap<Id, Valve>, VecDeque<Solution>)> {
         })
         .collect::<Vec<_>>();
 
-    // Prune 0 flow rate valves
-    let mut start_id_to_cost: HashMap<Id, Cost> = Default::default();
-    start_id_to_cost.insert(valves.first().unwrap().id, 0);
-
-    for pruned_id in valves
+    // We start at AA...
+    let aa_position = *name_to_position
         .iter()
-        .filter_map(|valve| {
-            if valve.flow_rate == 0 {
-                return Some(valve.id);
-            }
-            None
-        })
-        .collect::<HashSet<_>>()
-    {
-        let pruned_valve = valves.remove(
-            valves
-                .iter()
-                .position(|valve| valve.id == pruned_id)
-                .unwrap(),
-        );
+        .find(|(name, _)| name == &&"AA")
+        .unwrap()
+        .1;
+    let mut solutions = VecDeque::default();
+    solutions.push_back(Solution::new(valves[aa_position].id));
 
-        for valve in &mut valves {
-            if let Some(popped_tunnel) = valve.pop_if_has_tunnel_to(&pruned_valve) {
-                let mut temp = pruned_valve
-                    .tunnels
-                    .iter()
-                    .filter(|tunnel| {
-                        // A valve can't lead to itself and we dont add valves that can already be visited
-                        tunnel.id != valve.id
-                            && !valve
-                                .tunnels
-                                .iter()
-                                .any(|existing_tunnel| &existing_tunnel == tunnel)
-                    })
-                    .cloned()
-                    .collect::<Vec<Tunnel>>();
-                temp.iter_mut()
-                    .for_each(|tunnel| tunnel.cost += popped_tunnel.cost);
-                valve.tunnels.extend(temp);
-            }
-        }
-
-        if let Some(cost) = start_id_to_cost.remove(&pruned_valve.id) {
-            pruned_valve.tunnels.into_iter().for_each(|tunnel| {
-                if let Vacant(entry) = start_id_to_cost.entry(tunnel.id) {
-                    entry.insert(cost + tunnel.cost);
-                }
-            });
-        }
-    }
-
-    Ok((
-        valves.into_iter().map(|valve| (valve.id, valve)).collect(),
-        start_id_to_cost.into_iter().map(Solution::new).collect(),
-    ))
+    Ok((valves, solutions))
 }
 
 #[derive(Debug, Clone)]
@@ -174,10 +109,10 @@ struct Solution {
 }
 
 impl Solution {
-    fn new(pair: (Id, Cost)) -> Self {
+    fn new(id: Id) -> Self {
         Self {
-            current_valve: pair.0,
-            time: pair.1,
+            current_valve: id,
+            time: 1,
             flow_rate: 0,
             score: 0,
             activated_valves: 0,
@@ -196,22 +131,17 @@ impl Solution {
         next.activated_valves |= 1 << valve.id;
         next.time += 1;
 
-        println!("{:?} {:?}", self, next);
-
         next
     }
 
     /** Create a Solution from the valves it can visit
      */
-    fn explore<'a>(
-        &'a self,
-        id_to_valve: &'a HashMap<Id, Valve>,
-    ) -> impl Iterator<Item = Self> + 'a {
-        let valve = &id_to_valve[&self.current_valve];
+    fn explore<'a>(&'a self, valve: &'a Valve) -> impl Iterator<Item = Self> + 'a {
         valve.tunnels.iter().map(|tunnel| {
             let mut next = self.clone();
-            next.current_valve = valve.id;
-            next.time += tunnel.cost;
+            next.current_valve = *tunnel;
+            next.time += 1;
+
             next
         })
     }
@@ -221,43 +151,63 @@ impl Solution {
     }
 
     fn is_done(&mut self) -> bool {
-        self.time >= MAX_TIME - 1
+        self.time >= MAX_TIME
     }
 }
 
 fn main() -> Result<()> {
-    let (id_to_valve, mut solutions) = prepare()?;
+    let (valves, mut solutions) = prepare()?;
 
-    let mut seen_solutions: HashSet<_> = Default::default();
+    let mut seen_solutions: HashSet<_> = HashSet::from_iter(solutions.iter().map(|solution| {
+        (
+            solution.current_valve,
+            solution.score,
+            solution.activated_valves,
+        )
+    }));
+
     let mut push_if_unseen = |next: Solution, solutions: &mut VecDeque<Solution>| {
         if seen_solutions.insert((next.current_valve, next.score, next.activated_valves)) {
             solutions.push_back(next);
         }
     };
     let mut best_score = 0;
+    let mut best_scores = BinaryHeap::default();
+    const CACHE_SIZE: usize = 1000;
 
     while let Some(mut solution) = solutions.pop_front() {
-        dbg!(&solution);
         solution.update_score();
 
         if solution.is_done() {
-            // All actions take 1 minute, the score can't change after this point
             best_score = std::cmp::max(best_score, solution.score);
             continue;
         }
 
-        let valve = &id_to_valve[&solution.current_valve];
+        if best_scores.len() < CACHE_SIZE {
+            // NOTE: Rust has a max heap, we want to pop the min so store Reverse
+            best_scores.push(std::cmp::Reverse(solution.score));
+        } else {
+            let smallest_best = best_scores.peek().unwrap();
+            if solution.score > smallest_best.0 {
+                best_scores.pop();
+                best_scores.push(std::cmp::Reverse(solution.score));
+            } else {
+                // Discard solution
+                continue;
+            }
+        }
 
-        if solution.has_not_activated(valve) {
+        let valve = &valves[solution.current_valve];
+
+        if solution.has_not_activated(valve) && valve.flow_rate > 0 {
             push_if_unseen(solution.activate(valve), &mut solutions);
         }
 
-        for next in solution.explore(&id_to_valve) {
+        for next in solution.explore(valve) {
             push_if_unseen(next, &mut solutions);
         }
     }
 
     println!("Best: {}", best_score);
-
     Ok(())
 }
