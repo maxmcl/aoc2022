@@ -1,10 +1,9 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::env;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
-use std::ops::Index;
 
-type Pos = usize;
+type Pos = isize;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Cube {
@@ -12,8 +11,6 @@ struct Cube {
     y: Pos,
     z: Pos,
 }
-
-const N_CUBE_SIDES: usize = 6;
 
 enum Direction {
     X,
@@ -23,43 +20,28 @@ enum Direction {
     MinusY,
     MinusZ,
 }
+const DIRECTIONS: [Direction; 6] = [
+    Direction::X,
+    Direction::Y,
+    Direction::Z,
+    Direction::MinusX,
+    Direction::MinusY,
+    Direction::MinusZ,
+];
 
-impl Cube {
-    /** A cube to another if one side is at distance 1 and all others are the same.
-     This leaves N_CUBE_SIDES possibilities, i.e.
-     x - 1, y, z
-     x + 1, y, z
-     x, y - 1, z
-     x, y + 1, z
-     x, y, z - 1
-     x, y, z + 1
-    */
-    fn is_connected(&self, other: &Cube) -> bool {
-        const DIRECTIONS: [Direction; 6] = [
-            Direction::X,
-            Direction::Y,
-            Direction::Z,
-            Direction::MinusX,
-            Direction::MinusY,
-            Direction::MinusZ,
-        ];
-        for direction in DIRECTIONS {
-            let mut match_cube = self.clone();
-            match direction {
-                Direction::X => match_cube.x += 1,
-                Direction::Y => match_cube.y += 1,
-                Direction::Z => match_cube.z += 1,
-                Direction::MinusX => match_cube.x = match_cube.x.saturating_sub(1),
-                Direction::MinusY => match_cube.y = match_cube.y.saturating_sub(1),
-                Direction::MinusZ => match_cube.z = match_cube.z.saturating_sub(1),
-            };
+impl Direction {
+    fn get_neighbor(&self, source: &Cube) -> Cube {
+        let mut neighbor = source.clone();
+        match self {
+            Direction::X => neighbor.x += 1,
+            Direction::Y => neighbor.y += 1,
+            Direction::Z => neighbor.z += 1,
+            Direction::MinusX => neighbor.x = neighbor.x.saturating_sub(1),
+            Direction::MinusY => neighbor.y = neighbor.y.saturating_sub(1),
+            Direction::MinusZ => neighbor.z = neighbor.z.saturating_sub(1),
+        };
 
-            if other == &match_cube {
-                return true;
-            }
-        }
-
-        false
+        neighbor
     }
 }
 
@@ -82,7 +64,7 @@ impl From<&str> for Cube {
     }
 }
 
-fn prepare() -> Vec<Cube> {
+fn prepare() -> HashSet<Cube> {
     let reader = BufReader::new(
         File::open(env::args().nth(1).expect("usage: <bin> <filename>"))
             .expect("Failed to open file"),
@@ -93,29 +75,68 @@ fn prepare() -> Vec<Cube> {
         .collect()
 }
 
-fn main() {
-    let cubes = prepare();
+type Graph = HashMap<Cube, usize>;
 
-    let mut graph: HashMap<&Cube, HashSet<&Cube>> = HashMap::default();
+/** Return all air cubes that bound the lava, this allows us to compute the outter area of the lava only
+ */
+fn get_graph(lava_cubes: HashSet<Cube>) -> Graph {
+    let mut bounds = [(0, 0); 3];
+    for (index, bound) in bounds.iter_mut().enumerate() {
+        let values = lava_cubes.iter().map(|cube| match index {
+            0 => cube.x,
+            1 => cube.y,
+            2 => cube.z,
+            _ => unreachable!("Invalid index"),
+        });
+        bound.0 = values.clone().min().unwrap() - 1;
+        bound.1 = values.max().unwrap() + 1;
+    }
 
-    for index1 in 0..cubes.len() - 1 {
-        for index2 in index1 + 1..cubes.len() {
-            let cube1 = cubes.index(index1);
-            let cube2 = cubes.index(index2);
-            if cube1.is_connected(cube2) {
-                graph.entry(cube1).or_default().insert(cube2);
-                graph.entry(cube2).or_default().insert(cube1);
-            } else {
-                graph.entry(cube1).or_default();
-                graph.entry(cube2).or_default();
+    let starting_cube = Cube {
+        x: bounds[0].0,
+        y: bounds[1].0,
+        z: bounds[2].0,
+    };
+
+    let mut to_visit = VecDeque::from_iter(vec![starting_cube.clone()]);
+
+    let is_out_of_bounds = |cube: &Cube| {
+        cube.x > bounds[0].1
+            || cube.y > bounds[1].1
+            || cube.z > bounds[2].1
+            || cube.x < bounds[0].0
+            || cube.y < bounds[1].0
+            || cube.z < bounds[2].0
+    };
+
+    let mut visited: HashSet<Cube> = HashSet::default();
+
+    visited.insert(starting_cube.clone());
+
+    let mut graph = Graph::default();
+    if lava_cubes.contains(&starting_cube) {
+        *graph.entry(starting_cube).or_default() += 1;
+    }
+
+    while let Some(cube) = to_visit.pop_front() {
+        // Explore all the neighbors of the cube
+        for direction in DIRECTIONS {
+            let neighbor = direction.get_neighbor(&cube);
+            if lava_cubes.contains(&neighbor) {
+                // Cube is connected to lava, this connected face is part of the outter area
+                *graph.entry(cube.clone()).or_default() += 1;
+            } else if visited.insert(neighbor.clone()) && !is_out_of_bounds(&neighbor) {
+                to_visit.push_back(neighbor);
             }
         }
     }
-    println!(
-        "{}",
-        graph
-            .values()
-            .map(|cube_set| N_CUBE_SIDES.checked_sub(cube_set.len()).unwrap())
-            .sum::<usize>()
-    )
+
+    graph
+}
+
+fn main() {
+    let lava_cubes = prepare();
+    let air_graph = get_graph(lava_cubes);
+
+    println!("{}", air_graph.values().sum::<usize>());
 }
