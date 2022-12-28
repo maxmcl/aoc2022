@@ -194,7 +194,7 @@ impl State {
 }
 
 fn find_largest_number_of_geodes(blueprint: &Blueprint) -> u8 {
-    const MAX_TIME: u8 = 24;
+    const MAX_TIME: u8 = 32;
 
     let mut to_visit: VecDeque<State> = Default::default();
     to_visit.push_back(State::new());
@@ -254,12 +254,5 @@ fn main() {
         .map(find_largest_number_of_geodes)
         .collect::<Vec<_>>();
 
-    println!(
-        "{}",
-        n_geodes
-            .iter()
-            .enumerate()
-            .map(|(index, n)| (index + 1) * (*n as usize))
-            .sum::<usize>(),
-    );
+    println!("{}", n_geodes.iter().map(|n| *n as u64).product::<u64>());
 }
