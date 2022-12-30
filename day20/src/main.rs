@@ -30,10 +30,14 @@ struct Value {
 }
 
 fn mix(file: ElvishFile) -> ElvishFile {
+    const DECRYPTION_KEY: isize = 811589153;
     let file = file
         .into_iter()
         .enumerate()
-        .map(|(index, value)| Value { index, value })
+        .map(|(index, value)| Value {
+            index,
+            value: value * DECRYPTION_KEY,
+        })
         .collect::<Vec<_>>();
 
     let mut pos_to_value: HashMap<usize, Value> =
@@ -57,33 +61,34 @@ fn mix(file: ElvishFile) -> ElvishFile {
         mixed
     };
 
-    // Shuffle the indices around
-    for value in file {
-        // Get the index of the current value in the partially mixed input
-        let mixed_index = value_to_pos[&value];
+    for _ in 0..10 {
+        for value in &file {
+            // Get the index of the current value in the partially mixed input
+            let mixed_index = value_to_pos[&value];
 
-        // Compute the new index from the mixed index and value
-        // If the shift is negative, we insert BEFORE new_mixed_index
-        let new_mixed_index =
-            (mixed_index as isize + value.value).rem_euclid(input_len as isize - 1) as usize;
+            // Compute the new index from the mixed index and value
+            // If the shift is negative, we insert BEFORE new_mixed_index
+            let new_mixed_index =
+                (mixed_index as isize + value.value).rem_euclid(input_len as isize - 1) as usize;
 
-        let mut range: Box<dyn Iterator<Item = usize>> =
-            Box::new(mixed_index + 1..new_mixed_index + 1);
-        let mut offset = -1;
-        if new_mixed_index < mixed_index {
-            range = Box::new((new_mixed_index..mixed_index).rev());
-            offset = 1;
+            let mut range: Box<dyn Iterator<Item = usize>> =
+                Box::new(mixed_index + 1..new_mixed_index + 1);
+            let mut offset = -1;
+            if new_mixed_index < mixed_index {
+                range = Box::new((new_mixed_index..mixed_index).rev());
+                offset = 1;
+            }
+
+            for shifted_index in range {
+                let shifted_value = pos_to_value[&shifted_index];
+                let shifted_index = (shifted_index as isize + offset) as usize;
+
+                pos_to_value.insert(shifted_index, shifted_value);
+                value_to_pos.insert(shifted_value, shifted_index);
+            }
+            pos_to_value.insert(new_mixed_index, *value);
+            value_to_pos.insert(*value, new_mixed_index);
         }
-
-        for shifted_index in range {
-            let shifted_value = pos_to_value[&shifted_index];
-            let shifted_index = (shifted_index as isize + offset) as usize;
-
-            pos_to_value.insert(shifted_index, shifted_value);
-            value_to_pos.insert(shifted_value, shifted_index);
-        }
-        pos_to_value.insert(new_mixed_index, value);
-        value_to_pos.insert(value, new_mixed_index);
     }
 
     collect(&pos_to_value)
