@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{RefCell, RefMut};
 use std::collections::HashMap;
 use std::env;
 use std::fs::File;
@@ -8,8 +8,9 @@ type Value = u128;
 type Id = usize;
 type Name = String;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 enum Operation {
+    Bool(bool),
     Value(Value),
     Plus(Id, Id),
     Minus(Id, Id),
@@ -18,7 +19,7 @@ enum Operation {
     Equal(Id, Id),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Monkey {
     id: Id,
     name: String,
@@ -95,19 +96,19 @@ fn prepare() -> HashMap<Id, RefCell<Monkey>> {
         .collect()
 }
 
-fn handle_operation<F: Fn(Value, Value) -> Value>(
+fn handle_operation<F: FnMut(Value, Value, RefMut<Monkey>)>(
     id1: Id,
     id2: Id,
-    f: F,
+    mut f: F,
     id_to_monkey: &HashMap<Id, RefCell<Monkey>>,
     to_visit: &mut Vec<Id>,
-    mut monkey: std::cell::RefMut<Monkey>,
+    monkey: RefMut<Monkey>,
 ) {
     let need1 = id_to_monkey[&id1].borrow();
     let need2 = id_to_monkey[&id2].borrow();
     match (&need1.operation, &need2.operation) {
         (Operation::Value(value1), Operation::Value(value2)) => {
-            monkey.operation = Operation::Value(f(*value1, *value2));
+            f(*value1, *value2, monkey);
             to_visit.pop();
         }
         (Operation::Value(_), _) => {
@@ -123,9 +124,81 @@ fn handle_operation<F: Fn(Value, Value) -> Value>(
     }
 }
 
+fn solve(mut id_to_monkey: HashMap<Id, RefCell<Monkey>>, root_id: Id, value: Value) -> bool {
+    let mut to_visit = vec![root_id];
+
+    let human = id_to_monkey
+        .values_mut()
+        .find(|human| human.borrow().name == "humn")
+        .unwrap();
+    human.get_mut().operation = Operation::Value(value);
+
+    while let Some(id) = to_visit.last() {
+        let monkey = id_to_monkey[id].borrow_mut();
+
+        match monkey.operation {
+            Operation::Plus(id1, id2) => handle_operation(
+                id1,
+                id2,
+                |value1: Value, value2: Value, mut monkey: RefMut<Monkey>| {
+                    monkey.operation = Operation::Value(value1 + value2);
+                },
+                &id_to_monkey,
+                &mut to_visit,
+                monkey,
+            ),
+            Operation::Minus(id1, id2) => handle_operation(
+                id1,
+                id2,
+                |value1: Value, value2: Value, mut monkey: RefMut<Monkey>| {
+                    // TODO: this could break everything
+                    monkey.operation = Operation::Value(value1.saturating_sub(value2));
+                },
+                &id_to_monkey,
+                &mut to_visit,
+                monkey,
+            ),
+            Operation::Multiply(id1, id2) => handle_operation(
+                id1,
+                id2,
+                |value1: Value, value2: Value, mut monkey: RefMut<Monkey>| {
+                    monkey.operation = Operation::Value(value1 * value2);
+                },
+                &id_to_monkey,
+                &mut to_visit,
+                monkey,
+            ),
+            Operation::Divide(id1, id2) => handle_operation(
+                id1,
+                id2,
+                |value1: Value, value2: Value, mut monkey: RefMut<Monkey>| {
+                    monkey.operation = Operation::Value(value1 / value2);
+                },
+                &id_to_monkey,
+                &mut to_visit,
+                monkey,
+            ),
+            Operation::Equal(id1, id2) => handle_operation(
+                id1,
+                id2,
+                |value1: Value, value2: Value, mut monkey: RefMut<Monkey>| {
+                    monkey.operation = Operation::Bool(value1 == value2);
+                },
+                &id_to_monkey,
+                &mut to_visit,
+                monkey,
+            ),
+            _ => unreachable!("Shouldn't hit Operation::Value"),
+        }
+    }
+    if let Operation::Bool(value) = id_to_monkey[&root_id].borrow().operation {
+        return value;
+    }
+    false
+}
+
 fn main() {
     let id_to_monkey = prepare();
-    dbg!(&id_to_monkey);
 
     let root_id = id_to_monkey
         .values()
@@ -134,55 +207,12 @@ fn main() {
         .borrow()
         .id;
 
-    dbg!(&root_id);
-
-    let mut to_visit = vec![root_id];
-
-    while let Some(id) = to_visit.last() {
-        let monkey = id_to_monkey[id].borrow_mut();
-        println!("{} | {}", monkey.id, monkey.name);
-
-        match monkey.operation {
-            Operation::Plus(id1, id2) => handle_operation(
-                id1,
-                id2,
-                |value1: Value, value2: Value| value1 + value2,
-                &id_to_monkey,
-                &mut to_visit,
-                monkey,
-            ),
-            Operation::Minus(id1, id2) => handle_operation(
-                id1,
-                id2,
-                |value1: Value, value2: Value| value1 - value2,
-                &id_to_monkey,
-                &mut to_visit,
-                monkey,
-            ),
-            Operation::Multiply(id1, id2) => handle_operation(
-                id1,
-                id2,
-                |value1: Value, value2: Value| value1 * value2,
-                &id_to_monkey,
-                &mut to_visit,
-                monkey,
-            ),
-            Operation::Divide(id1, id2) => handle_operation(
-                id1,
-                id2,
-                |value1: Value, value2: Value| value1 / value2,
-                &id_to_monkey,
-                &mut to_visit,
-                monkey,
-            ),
-            Operation::Equal(id1, id2) => {
-            }
-            _ => unreachable!("Shouldn't hit Operation::Value"),
+    for value in 0..100000000 {
+        println!("{}", value);
+        if solve(id_to_monkey.clone(), root_id, value) {
+            println!("{}", value);
+            return;
         }
     }
-    if let Operation::Value(value) = id_to_monkey[&root_id].borrow().operation {
-        println!("{}", value);
-        return;
-    }
-    panic!("Failed to compute root");
+    panic!("Failed to find value");
 }
