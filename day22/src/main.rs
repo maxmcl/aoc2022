@@ -29,6 +29,20 @@ enum Direction {
     Right,
 }
 
+impl Direction {
+    fn do_move(&self, coord: &Coord) -> Coord {
+        let mut next = coord.clone();
+        match self {
+            Self::Up => next.x -= 1,
+            Self::Down => next.x += 1,
+            Self::Left => next.y -= 1,
+            Self::Right => next.y += 1,
+        }
+
+        next
+    }
+}
+
 impl fmt::Display for Direction {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         use Direction::*;
@@ -55,32 +69,89 @@ struct Coord {
     y: usize,
 }
 
-#[derive(Debug)]
-struct Grid {
-    data: HashMap<Coord, Tile>,
-    width: usize,
-    height: usize,
+impl std::ops::Add<Coord> for Coord {
+    type Output = Self;
+
+    fn add(mut self, other: Self) -> Self {
+        self.x += other.x;
+        self.y += other.y;
+        self
+    }
 }
 
-impl From<&str> for Grid {
+#[derive(Debug)]
+struct Face {
+    start: Coord,
+    end: Coord,
+}
+
+impl Face {
+    fn new(coord: Coord, side: usize) -> Self {
+        Self {
+            start: coord.clone(),
+            end: Coord {
+                x: coord.x + side - 1,
+                y: coord.y + side - 1,
+            },
+        }
+    }
+
+    fn contains(&self, coord: &Coord) -> bool {
+        coord.x >= self.start.x
+            && coord.x <= self.end.x
+            && coord.y >= self.start.y
+            && coord.y <= self.end.y
+    }
+
+    fn compute_offset(&self, coord: &Coord) -> Coord {
+        Coord {
+            x: coord.x - self.start.x,
+            y: coord.y - self.start.y,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Cube {
+    data: HashMap<Coord, Tile>,
+    faces: Vec<Face>,
+    height: usize,
+    width: usize,
+    side: usize,
+}
+
+impl From<&str> for Cube {
     fn from(map: &str) -> Self {
         let lines = map.split('\n').collect::<Vec<_>>();
         let height = lines.len();
         let width = lines.iter().map(|line| line.len()).max().unwrap();
+        // Technically need to consider the columns too but this works for both inputs
+        let side = lines
+            .iter()
+            .map(|line| {
+                line.chars()
+                    .filter(|value| value == &'#' || value == &'.')
+                    .count()
+            })
+            .min()
+            .unwrap();
 
-        let mut grid = Self {
+        let mut cube = Self {
             data: Default::default(),
-            width,
+            faces: Default::default(),
             height,
+            width,
+            side,
         };
 
         // Place the origin (0, 0) in the top left corner.
         for (x, line) in lines.iter().enumerate() {
             for (y, tile) in line.chars().enumerate() {
                 let coord = Coord { x, y };
+                // Check if coord lands in a box to determine to which face it belongs
                 match tile {
-                    '#' => grid.data.insert(coord, Tile::Wall),
-                    '.' => grid.data.insert(coord, Tile::Open),
+                    '#' => cube.add_tile(coord, Tile::Wall),
+                    '.' => cube.add_tile(coord, Tile::Open),
                     ' ' => continue,
                     '\n' => break,
                     _ => panic!("Invalid character {}", tile),
@@ -88,11 +159,19 @@ impl From<&str> for Grid {
             }
         }
 
-        grid
+        cube
     }
 }
 
-impl Grid {
+impl Cube {
+    fn add_tile(&mut self, coord: Coord, tile: Tile) {
+        self.data.insert(coord.clone(), tile);
+
+        if !self.faces.iter().any(|face| face.contains(&coord)) {
+            self.faces.push(Face::new(coord, self.side));
+        }
+    }
+
     fn get_start(&self) -> Coord {
         // Leftmost open tile on top row
         Coord {
@@ -111,128 +190,60 @@ impl Grid {
         }
     }
 
-    fn find_edge_up(&self, mut coord: Coord) -> usize {
-        while self.data.get(&coord).is_some() && coord.x != 0 {
-            coord.x -= 1;
-        }
-        coord.x
-    }
-
-    fn find_edge_down(&self, mut coord: Coord) -> usize {
-        while self.data.get(&coord).is_some() && coord.x != self.height - 1 {
-            coord.x += 1;
-        }
-        coord.x
-    }
-
-    fn find_edge_left(&self, mut coord: Coord) -> usize {
-        while self.data.get(&coord).is_some() && coord.y != 0 {
-            coord.y -= 1;
-        }
-        coord.y
-    }
-
-    fn find_edge_right(&self, mut coord: Coord) -> usize {
-        while self.data.get(&coord).is_some() && coord.y != self.width - 1 {
-            coord.y += 1;
-        }
-        coord.y
-    }
-
     fn maybe_move(&self, coord: &Coord, direction: &Direction) -> Option<Coord> {
-        use Direction::*;
-        match direction {
-            Up => {
-                let mut next_coord = coord.clone();
-                next_coord.x -= 1;
+        let (face_index, face) = self
+            .faces
+            .iter()
+            .enumerate()
+            .find_map(|(index, face)| {
+                if face.contains(coord) {
+                    return Some((index, face));
+                }
+                None
+            })
+            .unwrap();
+        {
+            let next_coord = direction.do_move(coord);
+            if face.contains(&next_coord) {
                 if let Some(tile) = self.data.get(&next_coord) {
                     match tile {
                         Tile::Open => return Some(next_coord),
                         Tile::Wall => return None,
                     };
                 }
-
-                for offset in (coord.x + 1..self.find_edge_down(coord.clone()) + 1).rev() {
-                    let mut next_coord = coord.clone();
-                    next_coord.x = offset;
-                    if let Some(tile) = self.data.get(&next_coord) {
-                        match tile {
-                            Tile::Open => return Some(next_coord),
-                            Tile::Wall => return None,
-                        };
-                    }
-                }
             }
-            Down => {
-                let mut next_coord = coord.clone();
-                next_coord.x += 1;
-                if let Some(tile) = self.data.get(&next_coord) {
-                    match tile {
-                        Tile::Open => return Some(next_coord),
-                        Tile::Wall => return None,
-                    };
-                }
-
-                for offset in self.find_edge_up(coord.clone())..coord.x {
-                    let mut next_coord = coord.clone();
-                    next_coord.x = offset;
-                    if let Some(tile) = self.data.get(&next_coord) {
-                        match tile {
-                            Tile::Open => return Some(next_coord),
-                            Tile::Wall => return None,
-                        };
-                    }
-                }
-            }
-            Left => {
-                let mut next_coord = coord.clone();
-                next_coord.y -= 1;
-                if let Some(tile) = self.data.get(&next_coord) {
-                    match tile {
-                        Tile::Open => return Some(next_coord),
-                        Tile::Wall => return None,
-                    };
-                }
-
-                for offset in (coord.y + 1..self.find_edge_right(coord.clone()) + 1).rev() {
-                    let mut next_coord = coord.clone();
-                    next_coord.y = offset;
-                    if let Some(tile) = self.data.get(&next_coord) {
-                        match tile {
-                            Tile::Open => return Some(next_coord),
-                            Tile::Wall => return None,
-                        };
-                    }
-                }
-            }
-            Right => {
-                let mut next_coord = coord.clone();
-                next_coord.y += 1;
-                if let Some(tile) = self.data.get(&next_coord) {
-                    match tile {
-                        Tile::Open => return Some(next_coord),
-                        Tile::Wall => return None,
-                    };
-                }
-
-                let temp = self.find_edge_left(coord.clone());
-                for offset in temp..coord.y {
-                    let mut next_coord = coord.clone();
-                    next_coord.y = offset;
-                    if let Some(tile) = self.data.get(&next_coord) {
-                        match tile {
-                            Tile::Open => return Some(next_coord),
-                            Tile::Wall => return None,
-                        };
-                    }
-                }
-            }
+        }
+        // We have to wrap around
+        // TODO: update direction
+        /*
+          [r, d, l, u]
+          3 -> [4, 5, 2, 1]
+        */
+        let (next_face, next_direction) = match (face_index, direction) {
+            (0, Direction::Down) => todo!(),
+            (3, Direction::Right) => (4, Direction::Up),
+            _ => unimplemented!("Face = {}, direction = {}", face_index, direction),
         };
+
+        let mut offset = face.compute_offset(coord);
+
+        match next_direction {
+            Direction::Up => offset.x = 0,
+            _ => unimplemented!("direction = {}", direction),
+        }
+
+        let next_coord = self.faces[next_face].start.clone() + offset;
+        if let Some(tile) = self.data.get(&next_coord) {
+            match tile {
+                Tile::Open => return Some(next_coord),
+                Tile::Wall => return None,
+            };
+        }
         None
     }
 
     fn display(&self, coord: &Coord, direction: &Direction) {
-        println!("Grid [{} x {}]", self.height, self.width);
+        println!("Cube [{} x {}]", self.height, self.width);
         for x in 0..self.height {
             for y in 0..self.width {
                 if x == coord.x && y == coord.y {
@@ -249,7 +260,7 @@ impl Grid {
     }
 }
 
-fn prepare() -> (Grid, Vec<Action>) {
+fn prepare() -> (Cube, Vec<Action>) {
     let mut reader = BufReader::new(
         File::open(env::args().nth(1).expect("usage: <bin> <filename>"))
             .expect("Failed to open file"),
@@ -261,7 +272,7 @@ fn prepare() -> (Grid, Vec<Action>) {
         .expect("Failed to read file");
 
     let mut splits = buffer.split("\n\n");
-    let grid = Grid::from(splits.next().unwrap());
+    let cube = Cube::from(splits.next().unwrap());
 
     let mut actions = vec![];
 
@@ -293,11 +304,11 @@ fn prepare() -> (Grid, Vec<Action>) {
     }
     push_move(&mut action_buffer, &mut actions);
 
-    (grid, actions)
+    (cube, actions)
 }
 
 fn main() {
-    let (grid, actions) = prepare();
+    let (cube, actions) = prepare();
     const DIRECTIONS: [Direction; 4] = [
         Direction::Right,
         Direction::Down,
@@ -305,7 +316,9 @@ fn main() {
         Direction::Up,
     ];
     let mut direction_index = 0;
-    let mut coord = grid.get_start();
+    let mut coord = cube.get_start();
+
+    cube.display(&coord, &DIRECTIONS[direction_index]);
 
     for action in actions.into_iter() {
         use Action::*;
@@ -314,7 +327,7 @@ fn main() {
             TurnRight => direction_index = (direction_index + 1) % 4,
             Move(amount) => {
                 for _ in 0..amount {
-                    match grid.maybe_move(&coord, &DIRECTIONS[direction_index]) {
+                    match cube.maybe_move(&coord, &DIRECTIONS[direction_index]) {
                         Some(next_coord) => coord = next_coord,
                         None => break,
                     }
@@ -322,7 +335,7 @@ fn main() {
             }
         }
     }
-    grid.display(&coord, &DIRECTIONS[direction_index]);
+    cube.display(&coord, &DIRECTIONS[direction_index]);
 
     println!(
         "{:?}, {}, {}",
