@@ -21,7 +21,7 @@ impl fmt::Display for Tile {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 enum Direction {
     Up,
     Down,
@@ -40,6 +40,26 @@ impl Direction {
         }
 
         next
+    }
+
+    fn turn_left(&mut self) {
+        use Direction::*;
+        match *self {
+            Up => *self = Left,
+            Down => *self = Right,
+            Left => *self = Down,
+            Right => *self = Up,
+        }
+    }
+
+    fn turn_right(&mut self) {
+        use Direction::*;
+        match *self {
+            Up => *self = Right,
+            Down => *self = Left,
+            Left => *self = Up,
+            Right => *self = Down,
+        }
     }
 }
 
@@ -190,9 +210,8 @@ impl Cube {
         }
     }
 
-    fn maybe_move(&self, coord: &Coord, direction: &Direction) -> Option<Coord> {
-        let (face_index, face) = self
-            .faces
+    fn get_face(&self, coord: &Coord) -> (usize, &Face) {
+        self.faces
             .iter()
             .enumerate()
             .find_map(|(index, face)| {
@@ -201,7 +220,11 @@ impl Cube {
                 }
                 None
             })
-            .unwrap();
+            .unwrap()
+    }
+
+    fn maybe_move(&self, coord: &Coord, direction: &mut Direction) -> Option<Coord> {
+        let (mut face_index, face) = self.get_face(coord);
         {
             let next_coord = direction.do_move(coord);
             if face.contains(&next_coord) {
@@ -213,26 +236,50 @@ impl Cube {
                 }
             }
         }
+
         // We have to wrap around
-        // TODO: update direction
-        /*
-          [r, d, l, u]
-          3 -> [4, 5, 2, 1]
-        */
-        let (next_face, next_direction) = match (face_index, direction) {
-            (0, Direction::Down) => todo!(),
-            (3, Direction::Right) => (4, Direction::Up),
+        let prev_direction = direction.clone();
+        (face_index, *direction) = match (face_index, &direction) {
+            (0, Direction::Down) => (3, Direction::Down),
+            (3, Direction::Right) => (5, Direction::Down),
+            (5, Direction::Left) => (4, Direction::Left),
+            (4, Direction::Down) => (1, Direction::Up),
+            (1, Direction::Right) => (2, Direction::Right),
+            (2, Direction::Up) => (0, Direction::Left),
             _ => unimplemented!("Face = {}, direction = {}", face_index, direction),
         };
 
         let mut offset = face.compute_offset(coord);
 
-        match next_direction {
-            Direction::Up => offset.x = 0,
-            _ => unimplemented!("direction = {}", direction),
+        match (&direction, &prev_direction) {
+            (Direction::Up, Direction::Down) => offset.y = self.side - 1 - offset.y,
+            (Direction::Left, Direction::Up) => {
+                let temp = offset.y;
+                offset.y = offset.x;
+                offset.x = temp;
+            }
+            (Direction::Down, Direction::Down) => {
+                offset.y = self.side - offset.x;
+                offset.x = 0;
+            }
+            (Direction::Down, Direction::Right) => {
+                offset.y = self.side - offset.x;
+                offset.x = 0;
+            }
+            (Direction::Left, Direction::Left) => {
+                offset.y = self.side - 1;
+            }
+            (Direction::Right, Direction::Right) => {
+                offset.y = 0;
+            }
+            _ => unimplemented!(
+                "direction = {}, prev_direction = {}",
+                direction,
+                prev_direction
+            ),
         }
 
-        let next_coord = self.faces[next_face].start.clone() + offset;
+        let next_coord = self.faces[face_index].start.clone() + offset;
         if let Some(tile) = self.data.get(&next_coord) {
             match tile {
                 Tile::Open => return Some(next_coord),
@@ -309,38 +356,35 @@ fn prepare() -> (Cube, Vec<Action>) {
 
 fn main() {
     let (cube, actions) = prepare();
-    const DIRECTIONS: [Direction; 4] = [
-        Direction::Right,
-        Direction::Down,
-        Direction::Left,
-        Direction::Up,
-    ];
-    let mut direction_index = 0;
+    let mut direction = Direction::Right;
     let mut coord = cube.get_start();
 
-    cube.display(&coord, &DIRECTIONS[direction_index]);
+    cube.display(&coord, &direction);
 
     for action in actions.into_iter() {
+        cube.display(&coord, &direction);
         use Action::*;
         match action {
-            TurnLeft => direction_index = (direction_index - 1) % 4,
-            TurnRight => direction_index = (direction_index + 1) % 4,
+            TurnLeft => direction.turn_left(),
+            TurnRight => direction.turn_right(),
             Move(amount) => {
                 for _ in 0..amount {
-                    match cube.maybe_move(&coord, &DIRECTIONS[direction_index]) {
+                    match cube.maybe_move(&coord, &mut direction) {
                         Some(next_coord) => coord = next_coord,
                         None => break,
                     }
+                    cube.display(&coord, &direction);
                 }
             }
         }
     }
-    cube.display(&coord, &DIRECTIONS[direction_index]);
+    cube.display(&coord, &direction);
 
+    let (face_index, _) = cube.get_face(&coord);
     println!(
         "{:?}, {}, {}",
         coord,
-        direction_index,
-        1000 * (coord.x + 1) + 4 * (coord.y + 1) + direction_index
+        face_index + 1,
+        1000 * (coord.x + 1) + 4 * (coord.y + 1) + face_index + 1
     );
 }
