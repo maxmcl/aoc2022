@@ -30,16 +30,35 @@ enum Direction {
 }
 
 impl Direction {
-    fn do_move(&self, coord: &Coord) -> Coord {
+    fn to_index(&self) -> usize {
+        use Direction::*;
+        match self {
+            Right => 0,
+            Down => 1,
+            Left => 2,
+            Up => 3,
+        }
+    }
+    fn do_move(&self, coord: &Coord) -> Option<Coord> {
         let mut next = coord.clone();
         match self {
-            Self::Up => next.x -= 1,
+            Self::Up => {
+                if next.x == 0 {
+                    return None;
+                }
+                next.x -= 1;
+            }
             Self::Down => next.x += 1,
-            Self::Left => next.y -= 1,
+            Self::Left => {
+                if next.y == 0 {
+                    return None;
+                }
+                next.y -= 1;
+            }
             Self::Right => next.y += 1,
         }
 
-        next
+        Some(next)
     }
 
     fn turn_left(&mut self) {
@@ -224,63 +243,115 @@ impl Cube {
     }
 
     fn maybe_move(&self, coord: &Coord, direction: &mut Direction) -> Option<Coord> {
-        let (mut face_index, face) = self.get_face(coord);
-        {
-            let next_coord = direction.do_move(coord);
-            if face.contains(&next_coord) {
-                if let Some(tile) = self.data.get(&next_coord) {
-                    match tile {
-                        Tile::Open => return Some(next_coord),
-                        Tile::Wall => return None,
-                    };
-                }
+        if let Some(next_coord) = direction.do_move(coord) {
+            if let Some(tile) = self.data.get(&next_coord) {
+                match tile {
+                    Tile::Open => return Some(next_coord),
+                    Tile::Wall => return None,
+                };
             }
         }
 
         // We have to wrap around
-        let prev_direction = direction.clone();
-        (face_index, *direction) = match (face_index, &direction) {
+        let (mut face_index, face) = self.get_face(coord);
+        let next_direction;
+        (face_index, next_direction) = match (face_index, &direction) {
+            /*
             (0, Direction::Down) => (3, Direction::Down),
             (3, Direction::Right) => (5, Direction::Down),
             (5, Direction::Left) => (4, Direction::Left),
             (4, Direction::Down) => (1, Direction::Up),
             (1, Direction::Right) => (2, Direction::Right),
-            (2, Direction::Up) => (0, Direction::Left),
+            (2, Direction::Up) => (0, Direction::Right),
+            */
+            // Test input ^, don't work for actual input.
+            // Input v
+            (0, Direction::Up) => (5, Direction::Right),
+            (5, Direction::Left) => (0, Direction::Down),
+
+            (0, Direction::Left) => (3, Direction::Right),
+            (3, Direction::Left) => (0, Direction::Right),
+
+            (1, Direction::Up) => (5, Direction::Up),
+            (5, Direction::Down) => (1, Direction::Down),
+
+            (1, Direction::Right) => (4, Direction::Left),
+            (4, Direction::Right) => (1, Direction::Left),
+
+            (1, Direction::Down) => (2, Direction::Left),
+            (2, Direction::Right) => (1, Direction::Up),
+
+            (2, Direction::Left) => (3, Direction::Down),
+            (3, Direction::Up) => (2, Direction::Right),
+
+            (4, Direction::Down) => (5, Direction::Left),
+            (5, Direction::Right) => (4, Direction::Up),
             _ => unimplemented!("Face = {}, direction = {}", face_index, direction),
         };
 
         let mut offset = face.compute_offset(coord);
 
-        match (&direction, &prev_direction) {
-            (Direction::Up, Direction::Down) => offset.y = self.side - 1 - offset.y,
-            (Direction::Left, Direction::Up) => {
-                std::mem::swap(&mut offset.y, &mut offset.x);
-            }
+        /*
+          0011
+          0011
+          22
+          22
+        3344
+        3344
+        55
+        55
+         */
+        match (&next_direction, &direction) {
             (Direction::Down, Direction::Down) => {
-                offset.y = self.side - offset.x;
                 offset.x = 0;
             }
             (Direction::Down, Direction::Right) => {
-                offset.y = self.side - offset.x;
+                offset.y = self.side - 1 - offset.x;
                 offset.x = 0;
             }
             (Direction::Left, Direction::Left) => {
                 offset.y = self.side - 1;
             }
+            (Direction::Up, Direction::Down) => offset.y = self.side - 1 - offset.y,
             (Direction::Right, Direction::Right) => {
                 offset.y = 0;
             }
+            (Direction::Right, Direction::Up) => {
+                std::mem::swap(&mut offset.y, &mut offset.x);
+            }
+            // Test input ^, input v
+            (Direction::Down, Direction::Left) => {
+                std::mem::swap(&mut offset.y, &mut offset.x);
+            }
+            (Direction::Right, Direction::Left) => {
+                offset.x = self.side - 1 - offset.x;
+            }
+            (Direction::Up, Direction::Right) => {
+                std::mem::swap(&mut offset.y, &mut offset.x);
+            }
+            (Direction::Left, Direction::Down) => {
+                std::mem::swap(&mut offset.y, &mut offset.x);
+            }
+            (Direction::Up, Direction::Up) => {
+                offset.x = self.side - 1;
+            }
+            (Direction::Left, Direction::Right) => {
+                offset.x = self.side - 1 - offset.x;
+            }
             _ => unimplemented!(
                 "direction = {}, prev_direction = {}",
-                direction,
-                prev_direction
+                next_direction,
+                direction
             ),
         }
 
         let next_coord = self.faces[face_index].start.clone() + offset;
         if let Some(tile) = self.data.get(&next_coord) {
             match tile {
-                Tile::Open => return Some(next_coord),
+                Tile::Open => {
+                    *direction = next_direction;
+                    return Some(next_coord);
+                }
                 Tile::Wall => return None,
             };
         }
@@ -373,11 +444,10 @@ fn main() {
         }
     }
 
-    let (face_index, _) = cube.get_face(&coord);
     println!(
         "{:?}, {}, {}",
         coord,
-        face_index + 1,
-        1000 * (coord.x + 1) + 4 * (coord.y + 1) + face_index + 1
+        direction.to_index(),
+        1000 * (coord.x + 1) + 4 * (coord.y + 1) + direction.to_index()
     );
 }
