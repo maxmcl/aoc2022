@@ -254,9 +254,7 @@ impl Cube {
         match (&direction, &prev_direction) {
             (Direction::Up, Direction::Down) => offset.y = self.side - 1 - offset.y,
             (Direction::Left, Direction::Up) => {
-                let temp = offset.y;
-                offset.y = offset.x;
-                offset.x = temp;
+                std::mem::swap(&mut offset.y, &mut offset.x);
             }
             (Direction::Down, Direction::Down) => {
                 offset.y = self.side - offset.x;
@@ -359,10 +357,7 @@ fn main() {
     let mut direction = Direction::Right;
     let mut coord = cube.get_start();
 
-    cube.display(&coord, &direction);
-
     for action in actions.into_iter() {
-        cube.display(&coord, &direction);
         use Action::*;
         match action {
             TurnLeft => direction.turn_left(),
@@ -373,12 +368,10 @@ fn main() {
                         Some(next_coord) => coord = next_coord,
                         None => break,
                     }
-                    cube.display(&coord, &direction);
                 }
             }
         }
     }
-    cube.display(&coord, &direction);
 
     let (face_index, _) = cube.get_face(&coord);
     println!(
