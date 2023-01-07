@@ -209,7 +209,8 @@ fn main() {
 
     let mut direction_index = 0;
 
-    for round in 1..=10 {
+    let mut round = 1;
+    loop {
         println!("{}", round);
         let moves = grid.get_proposed_moves(direction_index);
         if moves.is_empty() {
@@ -218,7 +219,8 @@ fn main() {
         }
         grid.perform_moves(moves);
         direction_index = get_next_direction_index(direction_index);
+        round += 1;
     }
 
-    println!("{}", grid.get_open_positions());
+    println!("{}", round);
 }
