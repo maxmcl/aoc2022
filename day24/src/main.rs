@@ -252,8 +252,8 @@ fn main() {
         n_moves: 0,
     });
 
-    let mut visited: HashSet<(Coord, Grid)> = HashSet::default();
-    visited.insert((paths[0].coord.clone(), grid.clone()));
+    let mut visited: HashSet<(Coord, usize)> = HashSet::default();
+    visited.insert((paths[0].coord.clone(), 0));
 
     const MAX_BEST: usize = 5000;
     let mut best_expected: BinaryHeap<usize> = BinaryHeap::default();
@@ -280,7 +280,11 @@ fn main() {
             }
 
             for next_path in grid.get_next_paths(path) {
-                if visited.contains(&(next_path.coord.clone(), grid.clone())) {
+                if visited.contains(&(
+                    next_path.coord.clone(),
+                    // To prevent infinite loops we cap on the number of movable squares
+                    next_path.n_moves % ((grid.width - 2) * (grid.height - 2)),
+                )) {
                     continue;
                 }
 
@@ -294,7 +298,10 @@ fn main() {
                 }
                 best_expected.push(score);
 
-                visited.insert((next_path.coord.clone(), grid.clone()));
+                visited.insert((
+                    next_path.coord.clone(),
+                    next_path.n_moves % ((grid.width - 2) * (grid.height - 2)),
+                ));
                 paths.push_back(next_path);
             }
         }
