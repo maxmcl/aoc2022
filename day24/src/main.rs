@@ -1,3 +1,4 @@
+use std::collections::{BinaryHeap, HashSet, VecDeque};
 use std::env;
 use std::fmt;
 use std::fs::File;
@@ -10,13 +11,33 @@ struct Coord {
     y: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct Path {
-    current: Coord,
-    length: usize,
+impl Coord {
+    fn move_along(&self, direction: &Direction) -> Self {
+        let mut next = self.clone();
+
+        use Direction::*;
+        match direction {
+            Up => next.x = next.x.saturating_sub(1),
+            Down => next.x += 1,
+            Left => next.y = next.y.saturating_sub(1),
+            Right => next.y += 1,
+        }
+
+        next
+    }
+
+    fn distance(&self, other: &Coord) -> usize {
+        self.x.abs_diff(other.x) + self.y.abs_diff(other.y)
+    }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Path {
+    coord: Coord,
+    n_moves: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Direction {
     Up,
     Down,
@@ -37,7 +58,7 @@ impl fmt::Display for Direction {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Tile {
     Open,
     Wall,
@@ -63,6 +84,7 @@ impl fmt::Display for Tile {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Grid {
     data: Vec<Tile>,
     height: usize,
@@ -74,12 +96,23 @@ impl Grid {
         Coord { x: 0, y: 1 }
     }
 
-    fn display(&self, current: &Coord) {
+    fn get_end(&self) -> Coord {
+        Coord {
+            x: self.height - 1,
+            y: self.width - 2,
+        }
+    }
+
+    fn get(&self, coord: &Coord) -> Option<&Tile> {
+        self.data.get(coord.x * self.width + coord.y)
+    }
+
+    fn display(&self, coord: &Coord) {
         println!("Grid [{} x {}]", self.height, self.width);
         for (position, tile) in self.data.iter().enumerate() {
             let x = position / self.width;
             let y = position % self.width;
-            if current.x == x && current.y == y {
+            if coord.x == x && coord.y == y {
                 print!("E");
             } else {
                 print!("{}", tile);
@@ -88,6 +121,89 @@ impl Grid {
                 println!()
             }
         }
+    }
+
+    /** Each blizzard moves one into the direction it's going. If it hits a wall, it wraps back to
+    the other side.
+    */
+    fn move_blizzards(&mut self) {
+        let mut blizzard_moves = vec![];
+        for index in 0..self.data.len() {
+            let mut is_blizzard = false;
+            if let Tile::Blizzard(directions) = &self.data[index] {
+                is_blizzard = true;
+                let coord = Coord {
+                    x: index / self.width,
+                    y: index % self.width,
+                };
+
+                for direction in directions {
+                    let mut next = coord.move_along(direction);
+                    if next == coord {
+                        continue;
+                    }
+                    if self.get(&next).unwrap() == &Tile::Wall {
+                        // wrap to the other side
+                        use Direction::*;
+                        match direction {
+                            Up => next.x = self.height - 2,
+                            Down => next.x = 1,
+                            Left => next.y = self.width - 2,
+                            Right => next.y = 1,
+                        }
+                    }
+                    blizzard_moves.push((next.x * self.width + next.y, direction.clone()));
+                }
+            }
+
+            if is_blizzard {
+                self.data[index] = Tile::Open;
+            }
+        }
+
+        for (index, direction) in blizzard_moves {
+            match &mut self.data[index] {
+                Tile::Blizzard(directions) => {
+                    directions.push(direction);
+                }
+                Tile::Open => {
+                    self.data[index] = Tile::Blizzard(vec![direction]);
+                }
+                _ => panic!("Moved a blizzard into a wall: {}, {:?}", index, direction),
+            }
+        }
+    }
+
+    fn get_next_paths(&self, source: Path) -> Vec<Path> {
+        let mut paths = vec![];
+
+        use Direction::*;
+        for direction in [Down, Right, Up, Left] {
+            let next = source.coord.move_along(&direction);
+            if next == source.coord {
+                continue;
+            }
+            match self.get(&next) {
+                None => (),
+                Some(tile) => {
+                    if tile == &Tile::Open {
+                        paths.push(Path {
+                            coord: next,
+                            n_moves: source.n_moves + 1,
+                        });
+                    }
+                }
+            }
+        }
+
+        if self.get(&source.coord).unwrap() == &Tile::Open {
+            // Wait is a valid move
+            paths.push(Path {
+                coord: source.coord,
+                n_moves: source.n_moves + 1,
+            });
+        }
+        paths
     }
 }
 
@@ -102,7 +218,7 @@ fn prepare() -> Grid {
         .read_to_string(&mut buffer)
         .expect("Failed to read file");
 
-    let height = buffer.split('\n').map(|_| ()).collect::<Vec<_>>().len();
+    let height = buffer.split('\n').filter(|line| !line.is_empty()).count();
     let width = buffer.split('\n').map(|line| line.len()).max().unwrap();
 
     let mut data = Vec::with_capacity(height * width);
@@ -128,7 +244,59 @@ fn prepare() -> Grid {
 }
 
 fn main() {
-    let grid = prepare();
-    let coord = grid.get_start();
-    grid.display(&coord);
+    let mut grid = prepare();
+
+    let mut paths = VecDeque::default();
+    paths.push_front(Path {
+        coord: grid.get_start(),
+        n_moves: 0,
+    });
+
+    let mut visited: HashSet<(Coord, Grid)> = HashSet::default();
+    visited.insert((paths[0].coord.clone(), grid.clone()));
+
+    const MAX_BEST: usize = 5000;
+    let mut best_expected: BinaryHeap<usize> = BinaryHeap::default();
+
+    grid.display(&paths[0].coord);
+    let end = grid.get_end();
+
+    while !paths.is_empty() {
+        println!(
+            "{}, {}, {}",
+            paths.len(),
+            visited.len(),
+            best_expected.len()
+        );
+        grid.move_blizzards();
+
+        // grid.display(&paths[0].coord);
+
+        for _ in 0..paths.len() {
+            let path = paths.pop_front().unwrap();
+            if path.coord == end {
+                println!("Found solution: {}", path.n_moves);
+                return;
+            }
+
+            for next_path in grid.get_next_paths(path) {
+                if visited.contains(&(next_path.coord.clone(), grid.clone())) {
+                    continue;
+                }
+
+                let score = end.distance(&next_path.coord);
+                if best_expected.len() == MAX_BEST {
+                    if score < *best_expected.peek().unwrap() {
+                        best_expected.pop();
+                    } else {
+                        continue;
+                    }
+                }
+                best_expected.push(score);
+
+                visited.insert((next_path.coord.clone(), grid.clone()));
+                paths.push_back(next_path);
+            }
+        }
+    }
 }
