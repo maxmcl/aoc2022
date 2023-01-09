@@ -243,12 +243,10 @@ fn prepare() -> Grid {
     }
 }
 
-fn main() {
-    let mut grid = prepare();
-
+fn solve(grid: &mut Grid, start: Coord, end: Coord) -> usize {
     let mut paths = VecDeque::default();
     paths.push_front(Path {
-        coord: grid.get_start(),
+        coord: start.clone(),
         n_moves: 0,
     });
 
@@ -259,7 +257,6 @@ fn main() {
     let mut best_expected: BinaryHeap<usize> = BinaryHeap::default();
 
     grid.display(&paths[0].coord);
-    let end = grid.get_end();
 
     while !paths.is_empty() {
         println!(
@@ -270,13 +267,11 @@ fn main() {
         );
         grid.move_blizzards();
 
-        // grid.display(&paths[0].coord);
-
         for _ in 0..paths.len() {
             let path = paths.pop_front().unwrap();
             if path.coord == end {
-                println!("Found solution: {}", path.n_moves);
-                return;
+                // grid.display(&path.coord);
+                return path.n_moves;
             }
 
             for next_path in grid.get_next_paths(path) {
@@ -306,4 +301,22 @@ fn main() {
             }
         }
     }
+
+    panic!("Failed to find solution from {:?} to {:?}", start, end);
+}
+
+fn main() {
+    let mut grid = prepare();
+
+    let start = grid.get_start();
+    let end = grid.get_end();
+
+    let sol1 = solve(&mut grid, start.clone(), end.clone());
+    println!("Found solution: {}", sol1);
+    let sol2 = solve(&mut grid, end.clone(), start.clone()) + 1;
+    println!("Found solution: {}", sol2);
+    let sol3 = solve(&mut grid, start.clone(), end.clone()) + 1;
+    println!("Found solution: {}", sol3);
+
+    println!("Final solution = {}", sol1 + sol2 + sol3);
 }
