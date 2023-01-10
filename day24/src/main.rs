@@ -315,7 +315,7 @@ fn main() {
     println!("Found solution: {}", sol1);
     let sol2 = solve(&mut grid, end.clone(), start.clone()) + 1;
     println!("Found solution: {}", sol2);
-    let sol3 = solve(&mut grid, start.clone(), end.clone()) + 1;
+    let sol3 = solve(&mut grid, start, end) + 1;
     println!("Found solution: {}", sol3);
 
     println!("Final solution = {}", sol1 + sol2 + sol3);
